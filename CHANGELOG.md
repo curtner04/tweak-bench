@@ -1,5 +1,40 @@
 # Tweak Bench changelog
 
+## 1.3.0 - 2026-11-23
+
+- New: **Diagnostics** (under Tools). **Run diagnostic** checks the PC in about a minute and explains each result in plain words, with what to do:
+  - **Graphics card**: whether Windows reports the card working (code 43 and other device errors), the driver's age, and for NVIDIA cards the temperature, power, clocks, hardware slowdowns and PCIe connection (from nvidia-smi). The last 30 days of logs are searched for driver resets and NVIDIA errors; Xid codes are named, and hardware-level ones (such as 79, "fell off the bus") are marked as problems.
+  - **Memory**: a write-and-read-back pattern test of up to 2 GB, low-memory events, and a button for the full Windows Memory Diagnostic.
+  - **Processor**: 30 seconds of full load on every thread, checking every answer, and whether it slowed down under load; firmware slowdowns from the logs.
+  - **Drives**: Windows' health status, plus wear, temperature and uncorrected read errors where Windows reports them (administrator), disk errors and nearly full drives.
+  - **Battery** (laptops): how much of its original charge it still holds, and its charge cycles.
+  - **Devices**: devices with a driver problem. **Stability**: blue screens, freezes, stops without a shutdown, hardware (WHEA) errors and overheating shutdowns.
+- **Watch while you play**: samples an NVIDIA card every second for 2 to 20 minutes while a game or benchmark runs, then reports its worst temperature, slowdowns, the PCIe connection under load, lost contact with the card and driver resets during the watch. A failing card often looks fine when idle.
+- **Copy report** copies the results as text. Nothing on the PC is changed. Command line: `--diagnose [--quick] [--watch SECONDS] [file]`.
+
+## 1.2.1 - 2026-11-15
+
+- **Ask me before installing updates** is now the recommended way to avoid surprise restarts, and the highlighted card on Start here. Windows downloads updates and waits for you to install them, so it does not restart for them on its own. Its notes now say what still happens: once you install, Windows restarts outside your active hours unless you restart first; Defender definitions and Store apps still update by themselves; and at the end of a Windows version's support Windows starts the upgrade itself.
+- **Stop automatic restarts for updates** is renamed **Install updates at 3 AM and ask Windows not to restart** and is no longer recommended. Windows 11 does not always honour its "do not restart while signed in" part: on a test PC, Windows Update restarted at the 3 AM install time with the user signed in. It changes the same settings as before, so history, undo and profiles keep working. Turning on "Ask me before installing updates" turns it off.
+- Event viewer: advice about restarts Windows Update chose now depends on how the PC is set. With the old setting on, it says Windows did not do as asked and points to "Ask me before installing updates".
+- Event viewer: a restart that did not come back now names both places the PC can stall (the restart itself, or the BIOS/UEFI start-up), since Windows cannot see which. Gaps between problems are counted in calendar days. A blue screen no longer claims how long the restart took.
+- Event viewer: crashes of test, probe and development programs (names ending in Tests, Checks, Probe and similar, or run from a build folder) are one note under "Smaller things". Store app updates that failed weeks ago are only for information and show the app's name, with Store advice.
+- Copy report and `--event-report` list only real problems under "What matters"; minor notes follow as one line each under "Smaller things".
+- Event viewer: a Windows upgrade started from Setup (an ISO or the Media Creation Tool) gets the same longer restart limits as Windows Update and says an upgrade was installing. A failed Defender definition update is cleared by a later one that installed. On Windows Home, restart advice points to active hours and pausing updates (Home has no "Ask me before installing updates"). The headline names the stuck restart even when another item sorts first.
+
+## 1.2.0 - 2026-11-14
+
+- New: **Event viewer** (under Tools). It reads the Windows System and Application logs and explains them in plain words. Reading the logs changes nothing and needs no administrator rights.
+- **What matters** shows only real problems, most serious first, each with what happened, the likely cause, what you can do and the events behind it: blue screen crashes (with the stop code explained), freezes ended with the power button, stops without a shutdown, restarts that did not come back, graphics driver resets, hardware (WHEA), disk and file system errors, apps and services that keep crashing, failed updates and low memory. Crashes while Windows was closing apps anyway, one-off app crashes and restarts Windows Update did by itself are listed separately under "Smaller things".
+- A restart that did not come back is pinned down with Windows' start-up check and start-up numbers: they tell a PC stuck in its own start-up (BIOS/UEFI) apart from Windows getting stuck while starting. The PC's own start-up time is compared with its usual time, a second Windows Update restart and the update it installed are named, and a clock reset at start-up is pointed out. Windows Update restarts get longer limits, because installing updates can take a while.
+- Advice uses this PC's facts: the motherboard and BIOS version with its age, and whether the memory runs faster than its standard speed (an EXPO/XMP profile).
+- Also found: overheating shutdowns, fatal and corrected hardware errors (with PCI Express advice), black-screen reports Windows captures (for example when the power button is held), crashes of the Windows desktop (dwm.exe, explorer.exe), memory test results, crash details that could not be saved, a nearly full drive, and other events marked serious. Blue screens are explained per stop code (50 common codes), and 0x4E is told apart as memory or driver from its detail code.
+- Crashes of one app minutes apart count as one burst, so a test run or a service that fails twice in a minute is not "worth a look". The page says when a log no longer reaches back to the start of the time range or was only read partly.
+- **Start-ups and shutdowns** lists every start of Windows and how the run before it ended: restarted, shut down, stuck restart, blue screen, froze or stopped.
+- **All events** lists every warning and error (information events on request) with a plain-English title, how much it matters, its explanation and Windows' own text, with filters and search. Routine noise such as DCOM 10016 is marked "Usually harmless" and hidden by default.
+- **Copy report** copies the findings as text. **Windows Event Viewer** opens the classic tool. Time ranges: 24 hours, 3 days, 7 days or 30 days.
+- Command line: `--event-report [--days N] [file]` writes the same report (read-only).
+
 ## 1.1.0 - 2026-11-11
 
 - New: **Notification pop-ups** on the System & desktop page. Windows always shows notification pop-ups in the bottom-right corner of your main screen. Tweak Bench can now put them at any spot on any screen: use a quick spot (top left, top centre, top right, bottom left, bottom centre, bottom right) or drag a card to exactly where you want it.

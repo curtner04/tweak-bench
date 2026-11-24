@@ -47,13 +47,21 @@ namespace TweakBench.Tests
             foreach (Preset p in Catalog.Presets)
                 t.Check(all.Any(x => x.InPreset(p.Id)), "preset '" + p.Id + "' has at least one tweak");
 
+            Tweak ask = Catalog.Find("update.notify-before-install");
+            t.Check(ask != null, "update.notify-before-install exists (the Start page highlights it)");
+            if (ask != null)
+            {
+                t.Check(ask.Risk != Risk.Advanced, "update.notify-before-install is not hidden as Advanced");
+                t.Check(ask.Recommended, "update.notify-before-install is Recommended (the reliable way to avoid surprise restarts)");
+                t.Check(ask.NeedsAdmin, "update.notify-before-install reports that it needs administrator rights");
+            }
             Tweak restart = Catalog.Find("update.no-auto-restart");
-            t.Check(restart != null, "update.no-auto-restart exists (the Start page highlights it)");
+            t.Check(restart != null, "update.no-auto-restart still exists (ids are permanent; history and profiles use it)");
             if (restart != null)
             {
-                t.Check(restart.Risk != Risk.Advanced, "update.no-auto-restart is not hidden as Advanced");
-                t.Check(restart.Recommended, "update.no-auto-restart is Recommended");
-                t.Check(restart.NeedsAdmin, "update.no-auto-restart reports that it needs administrator rights");
+                t.Check(!restart.Recommended, "update.no-auto-restart is no longer Recommended (Windows 11 does not reliably honour it)");
+                t.Check(restart.Caution != null && restart.Caution.StartsWith("Not a guarantee"), "update.no-auto-restart says it is not a guarantee");
+                t.Equal(restart.ExclusiveGroup, ask != null ? ask.ExclusiveGroup : null, "the two install modes exclude each other");
             }
         }
 
@@ -345,6 +353,8 @@ namespace TweakBench.Tests
             t.Check(states.Contains(TweakState.On) && states.Contains(TweakState.Off), "the demo PC has tweaks that are on and tweaks that are off");
             Tweak restart = Catalog.Find("update.no-auto-restart");
             if (restart != null) t.Equal(TweakState.Off, demoEngine.Status(restart).State, "update.no-auto-restart is off on the demo PC");
+            Tweak ask = Catalog.Find("update.notify-before-install");
+            if (ask != null) t.Equal(TweakState.Off, demoEngine.Status(ask).State, "update.notify-before-install (the Start page highlight) is off on the demo PC");
         }
 
         /// <summary>The command as it would read in a console; PowerShell scripts passed as -EncodedCommand are decoded.</summary>

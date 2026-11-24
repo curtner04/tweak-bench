@@ -25,14 +25,15 @@ opens. If the link says "Not Found", the first installer has not been published 
    shows the result of each change. **History** saves the exact previous values of every change, so you can undo one change
    or a whole batch at any time.
 
-Start with **Start here**: the highlighted card is **Stop automatic restarts for updates**.
+Start with **Start here**: the highlighted card is **Ask me before installing updates**. Windows then downloads updates but waits
+for you to install them, so it does not restart for them on its own; install once a month and restart right after.
 
 ## Pages
 
 | Page | What it has |
 | --- | --- |
-| Start here | How it works, the automatic-restart card, presets, a summary of this PC (Windows version, uptime, restart pending) and quick actions |
-| Windows Update (11) | Stop automatic restarts, ask before installing, active hours, restart notices, no waking the PC for updates, delays for feature/quality updates, no driver updates, no peer sharing |
+| Start here | How it works, the "Ask me before installing updates" card (no surprise update restarts), presets, a summary of this PC (Windows version, uptime, restart pending) and quick actions |
+| Windows Update (11) | Ask before installing (recommended), install at 3 AM and ask Windows not to restart, active hours, restart notices, no waking the PC for updates, delays for feature/quality updates, no driver updates, no peer sharing |
 | Privacy (25) | Diagnostic data, telemetry service and tasks, advertising ID, activity history, location, speech and typing, Recall / Windows AI and other data collection |
 | Start, taskbar & search (25) | Widgets, Task View, search box, alignment, End task, Start recommendations, web results in search, lock-screen tips, suggested apps and nags |
 | File Explorer (20) | File extensions, hidden files, open to This PC, Home clean-up, classic right-click menu, OneDrive ads, long paths |
@@ -44,7 +45,41 @@ Start with **Start here**: the highlighted card is **Stop automatic restarts for
 | Install apps | About 100 popular apps through winget, with installed status, "Check for updates" and "Update everything" |
 | Windows features | Windows Sandbox, Hyper-V, WSL, .NET 3.5, SMB 1.0 and other optional features, enabled or disabled with DISM (no automatic restart) |
 | Repair & tools | System File Checker, DISM repair and clean-up, Windows Update reset, network reset, DNS flush, temporary files, restore point, File Explorer restart, and 27 classic Windows tools |
+| Event viewer | What Windows logged, in plain words: "What matters" (crashes, freezes, restarts that did not come back, hardware, graphics, disk and app problems, each explained with a likely cause and what to do), start-ups and shutdowns, and every event with filters |
+| Diagnostics | Run diagnostic: graphics card (device status, NVIDIA sensors, driver resets and Xid errors), memory and processor load tests, drive health, battery wear, device problems and stability. Watch while you play: samples an NVIDIA card every second under load |
 | History | Every change with its previous values, undo per change or per batch, and saved profiles |
+
+## Diagnostics
+
+**Diagnostics** (under Tools) has two parts. **Run diagnostic** takes about a minute: it reads Windows' device status, drive health,
+battery capacity and the last 30 days of logs, asks `nvidia-smi` for NVIDIA cards' sensors, writes and reads back up to 2 GB of memory,
+and runs every processor thread at full load for 30 seconds checking each answer. **Watch while you play** samples an NVIDIA card
+every second while a game or benchmark runs, because a failing card usually only misbehaves under load. Nothing on the PC is changed.
+Drive wear and temperature need administrator rights. Command line: `"Tweak Bench.exe" --diagnose [--quick] [--watch SECONDS] [file]`.
+
+## Event viewer
+
+**Event viewer** (under Tools) reads the Windows System and Application logs. It only reads: nothing is changed, and it works
+without administrator rights.
+
+- **What matters** lists the real problems in the chosen time range (24 hours to 30 days), most serious first. Each one says what
+  happened, the likely cause and what you can do, and can show the events behind it. It covers blue screen crashes (stop code
+  explained), freezes ended with the power button, stops without a shutdown, restarts that did not come back, graphics driver
+  resets, hardware (WHEA) errors, disk and file system errors, apps and services that keep crashing, failed updates and low memory.
+  Smaller things (one-off app crashes, crashes while Windows was closing apps anyway, restarts by Windows Update) are listed
+  separately.
+- **A restart that did not come back** (Windows shut down cleanly to restart, then did not start again for 10 minutes or more;
+  60 minutes for a Windows Update restart) is checked against Windows' start-up check (event 20 from Kernel-Boot). When its
+  start-up numbers show no attempt to start Windows in between, the PC most likely stalled in its own start-up (BIOS/UEFI), where
+  Windows cannot log anything; when the check shows an unfinished start, Windows itself got stuck while starting. The PC's own
+  start-up time (event 30) is compared with its usual time, and a second Windows Update restart and the update it installed are
+  named. Advice includes the motherboard, BIOS version and age, and whether the memory runs above its standard speed.
+- **Start-ups and shutdowns** lists each start of Windows and how the run before it ended.
+- **All events** lists every warning and error (tick Information for the rest) with a plain-English title, how much it matters,
+  an explanation and Windows' own text. Routine notices Windows logs on every PC (for example DCOM 10016) are marked "Usually
+  harmless" and hidden by default.
+- **Copy report** copies the findings as text, and `"Tweak Bench.exe" --event-report [--days N] [file]` writes the same report
+  from the command line.
 
 ## Notification pop-up position
 

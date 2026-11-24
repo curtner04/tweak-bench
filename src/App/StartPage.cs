@@ -9,10 +9,11 @@ using TweakBench.Core;
 
 namespace TweakBench.App
 {
-    /// <summary>"Start here": how Tweak Bench works, the stop-automatic-restarts shortcut, the presets, a summary of this PC and quick actions.</summary>
+    /// <summary>"Start here": how Tweak Bench works, the no-surprise-restarts shortcut ("Ask me before installing updates"), the presets, a summary of this PC and quick actions.</summary>
     public sealed class StartPage : PageBase
     {
-        public const string NoRestartId = "update.no-auto-restart";
+        /// <summary>The highlighted tweak: the reliable way to avoid surprise update restarts (Windows waits for you to install).</summary>
+        public const string NoRestartId = "update.notify-before-install";
 
         readonly TweakModel model;
         readonly Action openReview;
@@ -123,10 +124,10 @@ namespace TweakBench.App
             var glyph = Ui.Glyph(Icons.Refresh, 20, "AccentText");
             glyph.Margin = new Thickness(0, 0, 10, 0);
             titleRow.Children.Add(glyph);
-            titleRow.Children.Add(new TextBlock { Text = noRestart != null ? noRestart.Title : "Stop automatic restarts for updates", FontSize = 18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            titleRow.Children.Add(new TextBlock { Text = noRestart != null ? noRestart.Title : "Ask me before installing updates", FontSize = 18, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
             left.Children.Add(titleRow);
-            string summary = noRestart != null ? noRestart.Summary : "Windows will not restart your PC on its own to finish installing updates.";
-            string why = noRestart != null ? noRestart.Why : "Updates still download and install. Your PC just waits for you to restart it.";
+            string summary = noRestart != null ? noRestart.Summary : "Windows downloads updates and waits for you to install them, so it does not restart for them on its own.";
+            string why = noRestart != null ? noRestart.Why : "You pick the moment for updates and their restart.";
             var s = Ui.Para(summary, "Text", 14);
             s.Margin = new Thickness(0, 8, 0, 0);
             left.Children.Add(s);
@@ -197,7 +198,7 @@ namespace TweakBench.App
             {
                 case TweakState.On:
                     SetHighlightPill("On", "Good", "GoodBg");
-                    highlightNote.Text = "Already on. Windows will wait for you to restart after installing updates.";
+                    highlightNote.Text = "Already on. Windows waits for you to install updates; restart yourself right after you do.";
                     highlightButton.Visibility = Visibility.Collapsed;
                     break;
                 case TweakState.Unavailable:

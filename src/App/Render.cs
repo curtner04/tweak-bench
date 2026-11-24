@@ -120,6 +120,41 @@ namespace TweakBench.App
                 string pageId = id;
                 step("tool " + pageId, () => { window.Navigate(pageId); Settle(win); shot("30-" + pageId); });
             }
+            step("diagnostics", () =>
+            {
+                window.Navigate("diagnostics");
+                window.Pages.OfType<DiagnosticsPage>().First().Show(TweakBench.Tools.Diagnostics.Sample(DateTime.Now));
+                win.Height = 1900;
+                Settle(win);
+                shot("33-diagnostics");
+                win.Height = Height;
+                Settle(win);
+            });
+            step("events", () =>
+            {
+                window.Navigate("events");
+                Settle(win);
+                shot("31-events");
+                double extra = ContentOverflow(window);
+                if (extra > 8)
+                {
+                    win.Height = Math.Min(8000, Height + extra + 10);
+                    Settle(win);
+                    shot("31-events-full");
+                    win.Height = Height;
+                    Settle(win);
+                }
+                var events = window.Pages.OfType<EventsPage>().First();
+                events.SelectTab(true);
+                Settle(win);
+                shot("32-events-all");
+                events.SelectTab(false);
+                win.Width = 980; win.Height = 640;
+                Settle(win);
+                shot("33-events-small");
+                win.Width = Width; win.Height = Height;
+                Settle(win);
+            });
 
             step("review", () => RenderReview(window, win, folder, log));
             step("settings", () => RenderDialog(new SettingsDialog(window.Ctx, () => { }).Window, 560, 640, Path.Combine(folder, "42-settings.png"), log));

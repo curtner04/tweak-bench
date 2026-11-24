@@ -42,7 +42,8 @@ src\Core      engine and contracts (no WPF): Model, Changes, ISystem, Catalog, E
               RealSystem, MemorySystem, RestorePoint, SystemInfo, Audit
 src\Catalog   the tweaks, one file per category (partial methods of Catalog)
 src\Notify    notification pop-up positioning (no WPF; compiled into the app, the helper and the tests)
-src\Tools     non-UI logic for the tool pages: built-in apps, winget catalog, Windows features, repair tasks, DNS, legacy panels
+src\Tools     non-UI logic for the tool pages: built-in apps, winget catalog, Windows features, repair tasks, DNS, legacy panels,
+              event log reading, explanations and analysis (Event*.cs)
 helper        entry point of Tweak Bench Notifications.exe (outside src so the app build sees one Main)
 src\App       WPF shell and pages (excluded from the test build)
 tests         headless tests (TestRunner.cs finds every static class named *Tests with `public static void Run(T t)`)
@@ -100,7 +101,7 @@ public static class AutoProfile                                                 
 | Catalog: performance & system | `src\Catalog\Performance.cs`, `src\Catalog\SystemDesktop.cs`, `src\Catalog\Network.cs`, `src\Catalog\Services.cs` |
 | Platform | `src\Core\{RealSystem,MemorySystem,RestorePoint,SystemInfo,Audit,ExplorerShell,AutoProfile}.cs`, `tests\EngineTests.cs`, `tests\CatalogTests.cs`, `tests\StorageTests.cs`, `tests\Test.ps1` |
 | UI | `MainWindow.xaml`, `src\App\{Program,Theme,MainWindow,TweakCard,CategoryPage,SearchPage,StartPage,HistoryPage,ReviewDialog,SettingsDialog,ChangelogWindow,Render}.cs`, `src\App\Pages\` except the tool pages |
-| Tools | `src\Tools\*.cs`, `src\App\Pages\{AppsPage,InstallPage,FeaturesPage,RepairPage,DnsPanel}.cs`, `tests\ToolsTests.cs` |
+| Tools | `src\Tools\*.cs`, `src\App\Pages\{AppsPage,InstallPage,FeaturesPage,RepairPage,DnsPanel,EventsPage}.cs`, `tests\ToolsTests.cs`, `tests\EventTests.cs` |
 | Enrollment | `C:\dev\App Maintenance\…`, `C:\dev\App Management\…`, `assets\TB.ico`, `assets\TB.png`, `tools\Make-Icon.ps1` |
 
 ## Catalog authoring (src\Catalog\*.cs)
@@ -190,8 +191,9 @@ Window (default 1280×840, min 980×640):
   "Create a restore point first" (default from settings; needs admin), [Apply N changes] / [Cancel]. Applying runs on a background
   thread with progress; then a results list (✓ done / – skipped with reason / ✗ failed with message) and follow-ups:
   [Restart File Explorer now] when needed, "Restart your PC when convenient — Tweak Bench never restarts it for you" when needed.
-- **Start here**: welcome + 3-step "how it works"; a highlighted card for **"Stop automatic restarts for updates"**
-  (tweak `update.no-auto-restart`) with its status and a one-click "Review & apply"; the 4 preset cards (title, blurb, "N changes to
+- **Start here**: welcome + 3-step "how it works"; a highlighted card for **"Ask me before installing updates"**
+  (tweak `update.notify-before-install`, AUOptions 3; since 1.2.1. It was `update.no-auto-restart` before, whose "no restart while
+  signed in" policy Windows 11 did not honour on a test PC, so that tweak is now worded as a request and not recommended) with its status and a one-click "Review & apply"; the 4 preset cards (title, blurb, "N changes to
   make", [Review]); a "This PC" summary (Windows edition/version/build, uptime, administrator status, restart pending); quick
   actions (Create restore point, Restart File Explorer, Open History).
 - **Search results** page across all categories.
@@ -244,6 +246,37 @@ Behaviour:
 - **DNS** (`DnsPanel`, top of the Network page): current DNS per active adapter; choose Automatic (DHCP), Cloudflare, Cloudflare
   malware blocking, Google, Quad9, AdGuard, OpenDNS; apply to all active adapters (admin) and keep the previous servers so the
   change can be undone.
+
+## Event viewer (src\Tools\Event*.cs, src\App\Pages\EventsPage.cs)
+
+Read-only; never writes to or clears a log. System and Application logs need no administrator rights.
+
+- **Reader** (`EventLogs.cs`): `EventLogReader` with an XPath query per log, newest first. The analysis read takes levels 1-3 plus
+  the key information events in `EventLogSource.KeyInformation` (Kernel-General 12/13, Kernel-Power 41/42/107/109, Kernel-Boot 20/27,
+  EventLog 6005/6006/6008, User32 1074/1076, Power-Troubleshooter 1, WindowsUpdateClient 19/20, WER-SystemErrorReporting 1001) with
+  each event's data fields (`ToXml`); at most `EventsLimits.AnalysisPerLog` per log. "All events" with Information ticked does a
+  second read of every level without data fields (`EventsLimits.AllPerLog`). Messages lose Windows' invisible direction marks.
+- **Knowledge** (`EventKnowledge.cs`): rules keyed by provider + id give a plain title, meaning, advice, topic and importance
+  (Serious, Worth a look, For your information, Usually harmless; unknown events are "Not explained" and keep Windows' first line
+  as the title). Also the stop-code table (0x1000xxxx = 0xxxxx), `Requester` (who asked for a restart, from 1074 param1) and live
+  kernel event codes.
+- **Analysis** (`EventAnalysis.cs`, pure and unit-tested): walks events in time order. Each Kernel-General 12 is a start; Kernel-Power
+  41 / EventLog 6008 / BugCheck 1001 within 10 minutes after it make it a blue screen (stop code), a freeze (power button time) or a
+  stop without shutdown, with the 6008 time (its binary SYSTEMTIME, language-free) as the last time Windows was seen working; a 41
+  with no start in range is still reported. Otherwise the previous Kernel-General 13 (or 6006) plus 1074 / 109 (ShutdownActionType
+  5 = restart) say how it ended; a restart whose 13 -> 12 gap is 4+ / 10+ / 30+ minutes is slow / stuck / serious (20 / 60 / 120 for
+  Windows Update restarts). Kernel-Boot 20 refines a stuck restart: LastBootGood false = Windows began starting and did not finish;
+  LastBootId one higher than the previous start = no start recorded in between (most likely stalled in firmware). Kernel-Boot 30
+  (LoadOSImageStart) is the firmware time, compared with the median; a Kernel-General 1 clock jump of 2+ minutes at start-up is
+  noted. The stuck-restart text is worded as a best guess. Repeated problems are grouped (thermal, WHEA fatal/corrected, graphics:
+  Display 4101 count, else live kernel reports grouped by 30 s, plus black-screen reports; disk; one per crashing app or service
+  with 10-minute bursts; .NET 1026 duplicates of Application Error 1000 dropped; failed updates not installed since; update check
+  failures; low memory; then any other event the knowledge marks Serious or Worth a look). Crashes within 3 minutes before a
+  shutdown count as harmless. Another memory/hardware problem within 7 days is mentioned as possibly related. `PcFacts` (registry
+  + WMI, read-only) adds the board, BIOS age and memory speed to the advice. `EventReport.Text` is the copyable report.
+- **Page**: "What matters" (headline, Needs attention cards, collapsed Smaller things, Start-ups and shutdowns) and "All events"
+  (level/log/harmless filters, search, 100 rows at a time, Details with explanation and Windows' text). Demo mode uses
+  `EventSamples.Demo`. `--event-report [--days N] [file]` prints the report for this PC.
 
 ## Notification pop-up position (src\Notify, helper)
 

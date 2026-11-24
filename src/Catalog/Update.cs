@@ -25,18 +25,22 @@ namespace TweakBench.Core
             // Note: the same page calls NoAutoRebootWithLoggedOnUsers a legacy setting that "doesn't work exactly as per description" (it can result in no quality-update restarts at all), and says a restart the user schedules from the notification overrides it. The wording below therefore never promises more than "set not to restart".
             // Source: https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings  (NoAutoUpdate 0 = Automatic Updates enabled, ScheduledInstallDay 0 = every day, ScheduledInstallTime 0-23)
             // Note: Microsoft says the "Always automatically restart at the scheduled time" policy is legacy and not used on Windows 11, so it is explicitly set to 0 here to override any old leftover value.
+            // Observed (Windows 11 26H2, build 26300, 14 Nov 2026): with exactly these values set and the user signed in with the screen locked,
+            //   Windows Update (MoUsoCoreWorker.exe) restarted the PC at 2:59 AM, the scheduled install time. So this is worded as a request
+            //   Windows may ignore, and "Ask me before installing updates" is the recommended way to avoid surprise restarts.
+            // The Id stays "update.no-auto-restart" (ids are permanent) and the changes stay the same, so history, undo and profiles keep working.
             list.Add(new Tweak
             {
                 Id = "update.no-auto-restart", Category = "update",
-                Title = "Stop automatic restarts for updates",
-                Summary = "Windows keeps downloading and installing updates by itself, but is set not to restart your PC while you are signed in.",
-                Why = "Nobody loses open work to a surprise restart. Updates finish installing after you restart the PC yourself, whenever it suits you.",
-                OffMeans = "Windows decides when to restart: it picks a time outside your active hours and can restart on its own after a few days.",
-                Caution = "This strongly reduces surprise restarts while you are signed in. Microsoft calls it a legacy setting that may not behave exactly as described, so it is not a guarantee. It does not cancel a restart Windows already scheduled, and a restart you schedule yourself still happens. A restart can still happen while nobody is signed in. Updates install at about 3 AM, or when the PC is next awake. Windows keeps asking you to restart until you do, so restart now and then so security fixes finish installing. Settings may say some options are managed by your organization.",
-                Recommended = true, Risk = Risk.Safe, TakesEffect = Takes.Immediately,
+                Title = "Install updates at 3 AM and ask Windows not to restart",
+                Summary = "Windows installs updates by itself every day at about 3 AM and is asked not to restart the PC while you are signed in. Windows 11 does not always do as asked.",
+                Why = "Updates stay automatic, and many restarts wait for you. If you want no surprise restarts at all, use \"Ask me before installing updates\" instead: turning one on turns the other off.",
+                OffMeans = "Windows decides when to install and restart: it picks a time outside your active hours.",
+                Caution = "Not a guarantee. Microsoft calls the \"do not restart while signed in\" part a legacy setting that does not work exactly as described, and Windows 11 has been seen restarting at the 3 AM install time anyway, with the user signed in and the screen locked. It does not cancel a restart Windows already scheduled, a restart you schedule yourself still happens, and a restart can happen while nobody is signed in. Updates install at about 3 AM, or when the PC is next awake. Settings may say some options are managed by your organization.",
+                Recommended = false, Risk = Risk.Safe, TakesEffect = Takes.Immediately,
                 ExclusiveGroup = UpdGroupInstall,
                 NotApplicable = UpdNeedsPro,
-                Keywords = new[] { "reboot", "restart", "force restart", "auto reboot", "stop restarting", "never reboot", "surprise restart", "NoAutoRebootWithLoggedOnUsers", "AUOptions", "active hours" },
+                Keywords = new[] { "reboot", "restart", "auto reboot", "3 AM", "install at night", "scheduled install", "NoAutoRebootWithLoggedOnUsers", "AUOptions", "active hours", "Stop automatic restarts for updates" },
                 Changes =
                 {
                     Reg.Dword(Hive.Machine, Reg.AutoUpdatePolicy, "NoAutoUpdate", 0),
@@ -48,19 +52,23 @@ namespace TweakBench.Core
                 },
             });
 
-            // Source: https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings  (AUOptions 3 = "Auto download and notify for install"; NoAutoUpdate 0 = enabled)
+            // Source: https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings  (AUOptions 3 = "Auto download and notify for install": users are notified that updates are ready and install them; NoAutoUpdate 0 = enabled)
+            // Source: https://learn.microsoft.com/en-us/windows/deployment/update/waas-restart  ("After Windows installs an update, it attempts to automatically restart outside of active hours.")
+            // Source: https://learn.microsoft.com/en-us/windows/deployment/update/wufb-compliancedeadlines  (forced installs and restarts come from deadline policies; none are set here)
+            // Source: https://support.microsoft.com/en-us/help/5072246  (at end of servicing Windows Update starts a feature update on consumer devices)
+            // This is the recommended way to avoid surprise restarts: Windows does not install monthly updates by itself, so it has nothing to restart for until you install.
             list.Add(new Tweak
             {
                 Id = "update.notify-before-install", Category = "update",
                 Title = "Ask me before installing updates",
-                Summary = "Windows downloads updates in the background and tells you when they are ready, then waits for you to install them.",
-                Why = "You choose the moment for every update, which suits a PC you rely on for long jobs. It is the alternative to \"Stop automatic restarts for updates\": turning one on turns the other off.",
-                OffMeans = "Windows installs updates on its own.",
-                Caution = "Nothing installs until you do it in Settings > Windows Update, so security fixes wait for you. Windows can still schedule a restart after you start an install, so keep the restart tweak in mind too.",
-                Risk = Risk.Moderate, TakesEffect = Takes.Immediately,
+                Summary = "Windows downloads updates in the background and tells you when they are ready, then waits for you. It does not install monthly updates, or restart for them, on its own.",
+                Why = "No surprise restarts: Windows only restarts for an update you chose to install, so you pick the moment. Install when you can restart right away. It is the alternative to \"Install updates at 3 AM and ask Windows not to restart\": turning one on turns the other off.",
+                OffMeans = "Windows installs updates on its own and restarts outside your active hours.",
+                Caution = "Security fixes wait until you install them, so install once a month (Settings > Windows Update) and restart yourself right after: once an update is installed, Windows restarts outside your active hours if you have not. Microsoft Defender definitions and Microsoft Store apps still update on their own, without a restart. When your version of Windows reaches the end of its support, Windows starts the upgrade to the next version itself. Settings may say some options are managed by your organization.",
+                Recommended = true, Risk = Risk.Moderate, TakesEffect = Takes.Immediately,
                 ExclusiveGroup = UpdGroupInstall,
                 NotApplicable = UpdNeedsPro,
-                Keywords = new[] { "manual updates", "notify", "ask first", "download only", "AUOptions", "install later" },
+                Keywords = new[] { "manual updates", "notify", "ask first", "download only", "AUOptions", "install later", "restart", "reboot", "stop restarting", "surprise restart", "force restart", "never reboot", "no automatic restart", "stop automatic restarts" },
                 Changes =
                 {
                     Reg.Dword(Hive.Machine, Reg.AutoUpdatePolicy, "NoAutoUpdate", 0),
@@ -77,7 +85,7 @@ namespace TweakBench.Core
                 Summary = "Windows will not restart for updates between 6 AM and midnight, the longest span it allows (18 hours).",
                 Why = "A lighter option for people who do not want the full restart block: automatic restarts can only happen overnight.",
                 OffMeans = "Active hours are whatever you set in Settings (8 AM to 5 PM unless you changed them), and Windows may restart outside them.",
-                Caution = "Microsoft documents that this has no effect while \"Stop automatic restarts for updates\" is on, because that setting already blocks restarts while you are signed in. A restart can still happen overnight.",
+                Caution = "Active hours cover at most 18 hours, so Windows can still restart overnight. They pair well with \"Ask me before installing updates\": a restart then only follows an update you installed, and stays out of these hours.",
                 Risk = Risk.Safe, TakesEffect = Takes.Immediately,
                 NotApplicable = UpdNeedsPro,
                 Keywords = new[] { "active hours", "restart window", "SetActiveHours", "working hours", "quiet hours" },
@@ -96,7 +104,7 @@ namespace TweakBench.Core
                 Id = "update.restart-notifications", Category = "update",
                 Title = "Tell me when a restart is needed",
                 Summary = "Windows shows a notification when an update is waiting for a restart.",
-                Why = "If you stop automatic restarts, this is how you find out that an update still needs one. Restarting now and then keeps your security fixes current.",
+                Why = "This is how you find out that an installed update still needs a restart, so you can restart yourself before Windows picks a time. Restarting soon after installing keeps your security fixes current.",
                 OffMeans = "Windows does not show the extra restart notification (the Settings page still shows the pending restart).",
                 Risk = Risk.Safe, TakesEffect = Takes.Immediately,
                 Keywords = new[] { "restart reminder", "notify restart", "RestartNotificationsAllowed2", "finish updating" },

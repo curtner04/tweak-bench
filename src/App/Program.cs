@@ -66,6 +66,8 @@ namespace TweakBench.App
                 if (args.Length > 0 && args[0] == "--version") { WriteOut(Release.Version); return 0; }
                 if (args.Length > 0 && args[0] == "--changelog") { WriteOut(ReleaseNotes.Read()); return 0; }
                 if (args.Length > 0 && args[0] == "--audit") return RunAudit(args);
+                if (args.Length > 0 && args[0] == "--event-report") return RunEventReport(args);
+                if (args.Length > 0 && args[0] == "--diagnose") return RunDiagnose(args);
                 if (args.Length > 0 && args[0] == "--render") return RunRender(args);
 
                 bool fromRestart = args.Length == 3 && args[0] == AppRestart.Argument;
@@ -251,6 +253,49 @@ namespace TweakBench.App
             if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
             using (var writer = new StreamWriter(file, false, new UTF8Encoding(false)))
                 Audit.Write(new RealSystem(), writer);
+            return 0;
+        }
+
+        /// <summary>--diagnose [--quick] [--watch SECONDS] [file]: runs the diagnostic (or watches the graphics card) and writes the report as text.</summary>
+        static int RunDiagnose(string[] args)
+        {
+            string file = null;
+            bool quick = false;
+            int watch = 0;
+            for (int i = 1; i < args.Length; i++)
+            {
+                if (args[i] == "--quick") { quick = true; continue; }
+                if (args[i] == "--watch" && i + 1 < args.Length) { int.TryParse(args[++i], out watch); continue; }
+                if (!args[i].StartsWith("--", StringComparison.Ordinal)) file = args[i];
+            }
+            var opts = new TweakBench.Tools.DiagOptions();
+            if (quick) { opts.CpuSeconds = 5; opts.MemoryMb = 256; }
+            var report = watch > 0 ? TweakBench.Tools.Diagnostics.WatchGpu(watch, CancellationToken.None, null) : TweakBench.Tools.Diagnostics.Run(opts, null, CancellationToken.None);
+            string text = report.Text("Tweak Bench " + Release.Version + (watch > 0 ? " graphics card watch" : " diagnostic"));
+            if (file != null) File.WriteAllText(file, text, new UTF8Encoding(false)); else WriteOut(text);
+            return report.Count(TweakBench.Tools.CheckStatus.Problem) > 0 ? 2 : 0;
+        }
+
+        /// <summary>--event-report [--days N] [file]: the Event viewer's "What matters" report for this PC as text (read-only).</summary>
+        static int RunEventReport(string[] args)
+        {
+            int days = 7;
+            string file = null;
+            for (int i = 1; i < args.Length; i++)
+            {
+                if (args[i] == "--days" && i + 1 < args.Length) { int.TryParse(args[++i], out days); continue; }
+                if (!args[i].StartsWith("--", StringComparison.Ordinal)) file = args[i];
+            }
+            if (days < 1) days = 1;
+            DateTime now = DateTime.Now, from = now.AddDays(-days);
+            var read = TweakBench.Tools.EventLogSource.Read(from, false, TweakBench.Tools.EventsLimits.AnalysisPerLog, true, CancellationToken.None);
+            var analysis = TweakBench.Tools.EventAnalyzer.Analyze(read.Events, from, now, TweakBench.Tools.PcFacts.Read());
+            string text = TweakBench.Tools.EventReport.Text(analysis, "Tweak Bench " + Release.Version + " event report", read.Problems)
+                + Environment.NewLine + "(Read in " + read.Took.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s.)";
+            if (file == null) { WriteOut(text); return 0; }
+            string folder = Path.GetDirectoryName(Path.GetFullPath(file));
+            if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
+            File.WriteAllText(file, text, new UTF8Encoding(false));
             return 0;
         }
 

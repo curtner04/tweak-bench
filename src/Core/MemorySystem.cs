@@ -182,7 +182,7 @@ namespace TweakBench.Core
             sys.SeedCatalogDefaults();
 
             var explicitOn = new[] { "explorer.show-extensions", "explorer.show-file-extensions", "system.dark-mode", "system.dark-theme", "system.app-dark-mode" };
-            var neverOn = new[] { "update.no-auto-restart" };
+            var neverOn = new[] { "update.no-auto-restart", "update.notify-before-install" };
             int partial = 0;
             foreach (Tweak t in all)
             {

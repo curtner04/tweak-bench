@@ -85,6 +85,8 @@ namespace TweakBench.App
             Pages.Add(new InstallPage(Ctx));
             Pages.Add(new FeaturesPage(Ctx));
             Pages.Add(new RepairPage(Ctx));
+            Pages.Add(new EventsPage(Ctx));
+            Pages.Add(new DiagnosticsPage(Ctx));
             Pages.Add(new HistoryPage(Ctx, Model, OpenReview));
             searchPage = new SearchPage(Ctx, Model);
 
@@ -350,7 +352,7 @@ namespace TweakBench.App
             nav.Children.Add(NavCaption("TWEAKS"));
             foreach (Category c in Catalog.Categories) AddNav(nav, c.Id);
             nav.Children.Add(NavCaption("TOOLS"));
-            foreach (string id in new[] { "apps", "install", "features", "repair" }) AddNav(nav, id);
+            foreach (string id in new[] { "apps", "install", "features", "repair", "events", "diagnostics" }) AddNav(nav, id);
             var gap = new Border { Height = 8 };
             nav.Children.Add(gap);
             AddNav(nav, "history");
@@ -622,7 +624,7 @@ namespace TweakBench.App
         {
             int n = Model.Count;
             // The tool pages (apps, install, features, repair) have their own buttons; the tweak bar would only confuse there.
-            bool toolPage = current != null && (current.Id == "apps" || current.Id == "install" || current.Id == "features" || current.Id == "repair");
+            bool toolPage = current != null && (current.Id == "apps" || current.Id == "install" || current.Id == "features" || current.Id == "repair" || current.Id == "events" || current.Id == "diagnostics");
             pendingBar.Visibility = n > 0 && !toolPage ? Visibility.Visible : Visibility.Collapsed;
             pendingText.Text = n == 1 ? "1 change ready" : n + " changes ready";
             foreach (Category c in Catalog.Categories)
