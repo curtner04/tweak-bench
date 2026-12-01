@@ -130,6 +130,19 @@ namespace TweakBench.App
                 win.Height = Height;
                 Settle(win);
             });
+            step("network health", () =>
+            {
+                window.Navigate("network-health");
+                window.Pages.OfType<NetworkHealthPage>().First().Show(TweakBench.Tools.NetworkCheck.Sample(DateTime.Now));
+                win.Height = 2200;
+                Settle(win);
+                shot("34-network-health");
+                window.Pages.OfType<NetworkHealthPage>().First().Show(TweakBench.Tools.NetMonitorReport.Build(TweakBench.Tools.NetMonitorReport.SampleDrops(DateTime.Now), new List<TweakBench.Tools.NetMinute>(), DateTime.Now.AddDays(-7), DateTime.Now));
+                Settle(win);
+                shot("35-network-drops");
+                win.Height = Height;
+                Settle(win);
+            });
             step("events", () =>
             {
                 window.Navigate("events");

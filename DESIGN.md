@@ -101,7 +101,7 @@ public static class AutoProfile                                                 
 | Catalog: performance & system | `src\Catalog\Performance.cs`, `src\Catalog\SystemDesktop.cs`, `src\Catalog\Network.cs`, `src\Catalog\Services.cs` |
 | Platform | `src\Core\{RealSystem,MemorySystem,RestorePoint,SystemInfo,Audit,ExplorerShell,AutoProfile}.cs`, `tests\EngineTests.cs`, `tests\CatalogTests.cs`, `tests\StorageTests.cs`, `tests\Test.ps1` |
 | UI | `MainWindow.xaml`, `src\App\{Program,Theme,MainWindow,TweakCard,CategoryPage,SearchPage,StartPage,HistoryPage,ReviewDialog,SettingsDialog,ChangelogWindow,Render}.cs`, `src\App\Pages\` except the tool pages |
-| Tools | `src\Tools\*.cs`, `src\App\Pages\{AppsPage,InstallPage,FeaturesPage,RepairPage,DnsPanel,EventsPage}.cs`, `tests\ToolsTests.cs`, `tests\EventTests.cs` |
+| Tools | `src\Tools\*.cs`, `src\App\Pages\{AppsPage,InstallPage,FeaturesPage,RepairPage,DnsPanel,EventsPage,DiagnosticsPage,NetworkHealthPage}.cs`, `tests\ToolsTests.cs`, `tests\EventTests.cs`, `tests\DiagnosticsTests.cs`, `tests\NetworkTests.cs` |
 | Enrollment | `C:\dev\App Maintenance\…`, `C:\dev\App Management\…`, `assets\TB.ico`, `assets\TB.png`, `tools\Make-Icon.ps1` |
 
 ## Catalog authoring (src\Catalog\*.cs)
@@ -277,6 +277,38 @@ Read-only; never writes to or clears a log. System and Application logs need no 
 - **Page**: "What matters" (headline, Needs attention cards, collapsed Smaller things, Start-ups and shutdowns) and "All events"
   (level/log/harmless filters, search, 100 rows at a time, Details with explanation and Windows' text). Demo mode uses
   `EventSamples.Demo`. `--event-report [--days N] [file]` prints the report for this PC.
+
+## Network health (src\Tools\Network*.cs, src\App\Pages\NetworkHealthPage.cs)
+
+Read-only towards Windows; the monitor writes only its own files under `logs\network` and its HKCU Run value.
+
+- **Probes** (`NetworkProbe.cs`): the active path is the adapter `GetBestInterface(1.1.1.1)` names (fallback: the first connected
+  adapter with an IPv4 gateway), with its gateway, DNS servers, speed, VPN look and other connected adapters. Wi-Fi comes from the
+  Native Wi-Fi API (`wlanapi.dll`: current connection, channel, RSSI and the cached BSS list for the exact frequency, neighbours on
+  the channel and a same-name network on another band), never from `netsh` text, which is translated. Since 24H2 Windows answers
+  `ERROR_ACCESS_DENIED` without location consent for desktop apps: reported as `NeedsLocation`, not as an error. Pings use
+  `System.Net.NetworkInformation.Ping`; DNS is a hand-built A query over UDP to each server (rcode 0 or 3 = working); the web test is
+  Windows' NCSI page (`http://www.msftconnecttest.com/connecttest.txt` = "Microsoft Connect Test"; anything else = portal/proxy).
+- **Check** (`NetworkCheck.cs`): 40 pings at 250 ms to the router, 1.1.1.1 and 8.8.8.8 in parallel with the DNS and web tests; then
+  `Judge` (pure) makes the checks and puts "Where the trouble is" first: router silent + nothing works = local; router answers +
+  internet silent = modem/provider; a router that ignores pings while the internet works is Info, not a fault. Wi-Fi thresholds:
+  -67 dBm good, -75 fair, below = problem. `NetEvents` reads WLAN-AutoConfig 8001/8003 and NetworkProfile 10000/10001 (Operational
+  logs) and from System: DNS-Client 1014, Tcpip 4199, Dhcp-Client 1001, NDIS 10400, any level 2/3 event 27 whose text says the link
+  is down, plus Kernel-Power 42/107 and Kernel-General 12/13 to drop disconnects within 2 minutes of sleep, shutdown or start, and
+  8003s the user caused (ReasonCode 1).
+- **Monitor** (`NetworkMonitor.cs`): `--net-monitor` in `Program.Main` runs `NetMonitor.Run` before the app's instance mutex: mutex
+  `Local\TweakBench.NetworkMonitor`, manual-reset quit event `Local\TweakBench.NetworkMonitor.Quit` (ACL for the same user, so an
+  elevated app can stop it), Run value `Tweak Bench Network Monitor` = `"<exe>" --net-monitor`, started through `NormalRights.Start`.
+  `NetMonitorControl.Sync` mirrors the notification helper (replaces a monitor of another version or path). The setting is
+  `AppSettings.NetworkMonitor`; `NetworkHealthPage.EnsureOnStart` restores it after Export / import. `DropDetector` (pure, unit-tested)
+  turns one-second samples into drops (3 s with no internet answer; ends after 2 good seconds), slow spells (5 s above
+  max(150 ms, 4x the median)) and DNS failures (2 failed tests in a row), with a 45 s grace after start and after a gap of 15+ s
+  (sleep). Attribution: adapter down or Wi-Fi disconnected = pc; router answered at least half the time = provider; router silent =
+  wifi-link (Wi-Fi) or router (cable); router never answered since the adapter came up = beyond-router. Files: `drops.jsonl` (one JSON
+  per event, ISO times with offset), `minutes-<date>.jsonl` (samples, answers, blips, averages, signal), `status.json` (every 3 s).
+  The installer must stop the monitor before replacing `Tweak Bench.exe` (signal the quit event, or end `Tweak Bench.exe --net-monitor`).
+- **Page**: toolbar (Check my network, Stop, Copy report, Choose DNS… = Network page), the monitor card (switch, live status from
+  `status.json` every 2 s, report range, Show drop report, Open log folder) and results drawn by `DiagnosticsPage.RenderChecks`.
 
 ## Notification pop-up position (src\Notify, helper)
 

@@ -68,6 +68,9 @@ namespace TweakBench.App
                 if (args.Length > 0 && args[0] == "--audit") return RunAudit(args);
                 if (args.Length > 0 && args[0] == "--event-report") return RunEventReport(args);
                 if (args.Length > 0 && args[0] == "--diagnose") return RunDiagnose(args);
+                if (args.Length > 0 && args[0] == TweakBench.Tools.NetMonitorControl.Argument) return RunNetMonitor();
+                if (args.Length > 0 && args[0] == "--network-check") return RunNetworkCheck(args);
+                if (args.Length > 0 && args[0] == "--network-report") return RunNetworkReport(args);
                 if (args.Length > 0 && args[0] == "--render") return RunRender(args);
 
                 bool fromRestart = args.Length == 3 && args[0] == AppRestart.Argument;
@@ -274,6 +277,47 @@ namespace TweakBench.App
             string text = report.Text("Tweak Bench " + Release.Version + (watch > 0 ? " graphics card watch" : " diagnostic"));
             if (file != null) File.WriteAllText(file, text, new UTF8Encoding(false)); else WriteOut(text);
             return report.Count(TweakBench.Tools.CheckStatus.Problem) > 0 ? 2 : 0;
+        }
+
+        /// <summary>--net-monitor: the background drop monitor (no window). It never shows a message: errors go to the log.</summary>
+        static int RunNetMonitor()
+        {
+            try { return TweakBench.Tools.NetMonitor.Run(Release.Version); }
+            catch (Exception ex) { AppLog.Error("Network monitor stopped", ex); return 1; }
+        }
+
+        /// <summary>--network-check [file]: the Network health page's check as text (read-only). Exit code 2 when a problem was found.</summary>
+        static int RunNetworkCheck(string[] args)
+        {
+            string file = args.Skip(1).FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
+            var report = TweakBench.Tools.NetworkCheck.Run(7, null, CancellationToken.None);
+            WriteReport(report.Text("Tweak Bench " + Release.Version + " network check"), file);
+            return report.Count(TweakBench.Tools.CheckStatus.Problem) > 0 ? 2 : 0;
+        }
+
+        /// <summary>--network-report [--days N] [file]: what the drop monitor recorded, with likely causes (read-only).</summary>
+        static int RunNetworkReport(string[] args)
+        {
+            int days = 7;
+            string file = null;
+            for (int i = 1; i < args.Length; i++)
+            {
+                if (args[i] == "--days" && i + 1 < args.Length) { int.TryParse(args[++i], out days); continue; }
+                if (!args[i].StartsWith("--", StringComparison.Ordinal)) file = args[i];
+            }
+            if (days < 1) days = 1;
+            DateTime now = DateTime.Now, from = now.AddDays(-days);
+            var report = TweakBench.Tools.NetMonitorReport.Build(TweakBench.Tools.NetMonitorLog.ReadDrops(from), TweakBench.Tools.NetMonitorLog.ReadMinutes(from), from, now);
+            WriteReport(report.Text("Tweak Bench " + Release.Version + " network drop report, last " + days + " day(s)"), file);
+            return 0;
+        }
+
+        static void WriteReport(string text, string file)
+        {
+            if (file == null) { WriteOut(text); return; }
+            string folder = Path.GetDirectoryName(Path.GetFullPath(file));
+            if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
+            File.WriteAllText(file, text, new UTF8Encoding(false));
         }
 
         /// <summary>--event-report [--days N] [file]: the Event viewer's "What matters" report for this PC as text (read-only).</summary>

@@ -191,7 +191,7 @@ namespace TweakBench.Tools
             catch (Exception) { return null; }
         }
 
-        static LogEvent Copy(EventRecord r, string log, bool withData)
+        internal static LogEvent Copy(EventRecord r, string log, bool withData)
         {
             DateTime? created = r.TimeCreated;
             if (!created.HasValue) return null;

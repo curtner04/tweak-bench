@@ -169,6 +169,12 @@ namespace TweakBench.App
                 results.Children.Add(Ui.Note(Ctx.IsDemo ? "The diagnostic does not run in the demo." : "No diagnostic has run yet. Close games and heavy programs for the most useful result.", "Info"));
                 return;
             }
+            RenderChecks(results, report);
+        }
+
+        /// <summary>Shows a report's headline and its checks grouped by area (also used by the Network health page).</summary>
+        internal static void RenderChecks(StackPanel results, DiagReport report)
+        {
             int bad = report.Count(CheckStatus.Problem), warn = report.Count(CheckStatus.Warning);
             results.Children.Add(Ui.Note(report.Headline, bad > 0 ? "Bad" : warn > 0 ? "Warn" : "Good"));
             foreach (var area in report.Checks.GroupBy(c => c.Area))
