@@ -17,6 +17,46 @@ namespace TweakBench.Tests
             Detector(t);
             Events(t);
             LogFiles(t);
+            Activity(t);
+        }
+
+        static void Activity(T t)
+        {
+            DateTime at = T0.AddHours(2);
+            var history = NetActivity.SampleHistory(at);
+            var a = NetActivity.Before(at, at.AddSeconds(20), history);
+            t.Check(a.Spike && a.SpikeKind == "connections", "hundreds of new connections before a drop is a spike");
+            t.Equal("Jancy", a.TopApps[0].Name, "busiest app named");
+            t.Check(a.TypicalNew >= 20 && a.TypicalNew < 100, "usual level from the hour before (" + a.TypicalNew + ")");
+            t.Check(a.Timeline.Count >= 36, "timeline kept for the chart");
+            t.Check(NetActivity.Describe(a).StartsWith("after heavy activity: Jancy made"), "described");
+
+            var quiet = NetActivity.Before(at.AddMinutes(-20), at.AddMinutes(-20).AddSeconds(10), history);
+            t.Check(!quiet.Spike && NetActivity.Describe(quiet) == "", "quiet time is not a spike");
+            t.Check(!NetActivity.Before(at, at, new List<ActivitySample>()).Spike, "no history: no spike");
+
+            var drops = new List<NetDrop>
+            {
+                new NetDrop { Start = at, End = at.AddSeconds(5), Activity = a },
+                new NetDrop { Start = at.AddHours(1), End = at.AddHours(1).AddSeconds(5), Activity = a },
+                new NetDrop { Start = at.AddHours(2), End = at.AddHours(2).AddSeconds(5), Activity = quiet },
+            };
+            var suspects = NetActivity.Suspects(drops);
+            t.Check(suspects.Count == 1 && suspects[0].Item1 == "Jancy" && suspects[0].Item2 == 2, "Jancy before two drops");
+
+            t.Equal("Edge", NetActivity.FriendlyName("msedge"), "friendly name");
+            t.Equal("myapp", NetActivity.FriendlyName("myapp"), "unknown name kept");
+
+            var minutes = ChartData.MinutesFromSamples(history);
+            var spikeMinute = minutes.OrderByDescending(m => m.NewConns).First();
+            t.Check(spikeMinute.NewConns > 150 && spikeMinute.Apps[0].Name == "Jancy" && spikeMinute.RxBytes > 0, "minute summary");
+            var buckets = ChartData.FromMinutes(minutes, at.AddMinutes(-60), at, 30);
+            t.Equal(30, buckets.Count, "30 bars of 2 minutes");
+            t.Check(buckets.All(b => b.HasData), "every bar has data");
+            t.Equal(minutes.Where(m => m.Time >= at.AddMinutes(-60) && m.Time < at).Sum(m => m.NewConns), buckets.Sum(b => b.New), "no connection lost or counted twice");
+            t.Equal("Jancy", ChartData.TopApps(buckets, 5)[0], "top app first");
+            t.Equal(5, ChartData.FromMinutes(minutes, at.AddMinutes(-5), at, 240).Count, "short range: one bar a minute");
+            t.Equal(history.Count, ChartData.FromSamples(history).Count, "one bar per sample");
         }
 
         static void Probes(T t)
@@ -276,14 +316,16 @@ namespace TweakBench.Tests
                 t.Equal(drops.Count, back.Count, "drops read back");
                 t.Equal(drops[0].Start.ToString("o"), back[0].Start.ToString("o"), "start time kept");
                 t.Equal(NetDrop.CausePc, back[0].Cause, "cause kept");
-                t.Equal(1, NetMonitorLog.ReadDrops(now.AddHours(-4)).Count, "range filter");
+                t.Equal(2, NetMonitorLog.ReadDrops(now.AddHours(-4)).Count, "range filter");
 
                 var minute = new NetMinute { Time = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0), Samples = 60, InternetOk = 58, InternetAvg = 21.5 };
                 NetMonitorLog.Append(NetMonitorLog.MinutesFile(now), new object[] { minute });
                 t.Equal(1, NetMonitorLog.ReadMinutes(now.AddHours(-1)).Count, "minutes read back");
 
                 var report = NetMonitorReport.Build(back, NetMonitorLog.ReadMinutes(now.AddDays(-7)), now.AddDays(-7), now);
-                t.Equal(CheckStatus.Problem, report.Checks[0].Status, "three drops is a problem");
+                t.Equal(CheckStatus.Problem, report.Checks[0].Status, "four drops is a problem");
+                t.Check(back.Last().Activity != null && back.Last().Activity.Spike && back.Last().Activity.TopApps[0].Name == "Jancy", "activity before a drop survives the file");
+                t.Check(report.Checks.Any(c => c.Name == "Drops after heavy network activity" && c.Advice.Any(a => a.Contains("tabs"))), "browser spike advice");
                 t.Check(report.Checks.Any(c => c.Name == "This PC's Wi-Fi disconnected" && c.Advice.Any(a => a.Contains("Power Management"))), "Wi-Fi drop advice");
                 t.Check(report.Checks.Any(c => c.Name == "Slow spells"), "slow spells reported");
                 t.Check(report.Text("test").Contains("down for 1 minute"), "report text lists the drop");

@@ -137,7 +137,9 @@ namespace TweakBench.App
                 win.Height = 2200;
                 Settle(win);
                 shot("34-network-health");
-                window.Pages.OfType<NetworkHealthPage>().First().Show(TweakBench.Tools.NetMonitorReport.Build(TweakBench.Tools.NetMonitorReport.SampleDrops(DateTime.Now), new List<TweakBench.Tools.NetMinute>(), DateTime.Now.AddDays(-7), DateTime.Now));
+                var demoDrops = TweakBench.Tools.NetMonitorReport.SampleDrops(DateTime.Now);
+                var demoMinutes = TweakBench.Tools.ChartData.MinutesFromSamples(TweakBench.Tools.NetActivity.SampleHistory(DateTime.Now.AddHours(-1)));
+                window.Pages.OfType<NetworkHealthPage>().First().ShowReport(TweakBench.Tools.NetMonitorReport.Build(demoDrops, demoMinutes, DateTime.Now.AddDays(-7), DateTime.Now), demoDrops, demoMinutes, DateTime.Now.AddHours(-2), DateTime.Now);
                 Settle(win);
                 shot("35-network-drops");
                 win.Height = Height;

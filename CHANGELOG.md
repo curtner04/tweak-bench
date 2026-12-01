@@ -1,5 +1,11 @@
 # Tweak Bench changelog
 
+## 1.5.0 - 2026-12-01
+
+- Network health: the drop monitor now also records **network activity**. Every 5 seconds it counts each app's connections (TCP connections and UDP sockets, which browsers use for HTTP/3) and the new connections each app made, plus the PC's download and upload speed. Per-app connection counts need no administrator rights. Per-app data amounts would need an administrator-only Windows trace, so speed is for the whole PC.
+- **Drops after heavy activity**: each drop keeps what happened in the minutes before it. A drop is flagged when the 2 minutes before it had far more new connections than usual for this PC (at least 150 and 4 times the hour's usual), or the 30 seconds before it had a download or upload far above usual. The drop report names the busiest app, notes which app keeps showing up before drops, and explains the likely cause. For example, hundreds of browser tabs opening at once can overflow a router's connection table.
+- **Network activity chart** in the drop report: download speed and new connections per app (the five busiest in their own colours), with drops marked in red. Hover for the numbers. **Just before each drop** shows a 5-second chart of the 3 minutes before each recent drop.
+
 ## 1.4.0 - 2026-12-01
 
 - New: **Network health** (under Tools). **Check my network** takes about 15 seconds and tests each step to the internet separately, so a problem can be pinned to one of them, with what to do:
