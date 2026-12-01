@@ -29,6 +29,8 @@ namespace TweakBench.Tools
         public string RouterWanError;
         /// <summary>What the router and a provider gateway behind it said on their status pages (null = not read).</summary>
         public List<GatewayInfo> Gateways;
+        /// <summary>The adapter's driver and power-saving settings (null = not read).</summary>
+        public AdapterSettings Adapter;
     }
 
     /// <summary>
@@ -53,6 +55,7 @@ namespace TweakBench.Tools
             m.Path = NetProbe.ActivePath();
             if (m.Path != null && m.Path.Wireless) m.Wifi = NetProbe.Wifi(m.Path.AdapterId, true);
             long errorsBefore = m.Path == null ? -1 : NetProbe.ErrorCount(m.Path.AdapterId);
+            if (m.Path != null) m.Adapter = AdapterSettings.Read(m.Path.AdapterId);
 
             if (m.Path != null && !ct.IsCancellationRequested)
             {
@@ -101,6 +104,7 @@ namespace TweakBench.Tools
             r.Took = watch.Elapsed;
             var order = r.Checks.Select(c => c.Area).Distinct().ToList();
             r.Checks = r.Checks.OrderBy(c => order.IndexOf(c.Area)).ThenBy(c => c.Status).ToList();
+            if (!r.Cancelled) r.Guides = NetFixes.Suggest(r.Checks, m, m.Adapter, DateTime.Now);
             return r;
         }
 
@@ -498,6 +502,8 @@ namespace TweakBench.Tools
             r.Checks.Add(NetMonitorReport.Overview(NetMonitorReport.SampleDrops(now), new List<NetMinute>(), now.AddDays(-7), now));
             var order = r.Checks.Select(c => c.Area).Distinct().ToList();
             r.Checks = r.Checks.OrderBy(c => order.IndexOf(c.Area)).ThenBy(c => c.Status).ToList();
+            m.Adapter = new AdapterSettings { Description = "Intel(R) Wi-Fi 6E AX211 160MHz", DriverVersion = "22.110.1.1", DriverProvider = "Intel", DriverDate = now.AddYears(-3), WindowsMayTurnOff = true };
+            r.Guides = NetFixes.Suggest(r.Checks, m, m.Adapter, now);
             return r;
         }
 

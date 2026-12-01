@@ -151,7 +151,7 @@ namespace TweakBench.App
                     shot("36-network-report-more");
                     pageScroll.ScrollToHome();
                 }
-                window.Pages.OfType<NetworkHealthPage>().First().Show(TweakBench.Tools.BloatTest.Report(TweakBench.Tools.BloatTest.Sample(), DateTime.Now.AddMinutes(-1), TimeSpan.FromSeconds(27)));
+                window.Pages.OfType<NetworkHealthPage>().First().Show(TweakBench.Tools.BloatTest.Report(TweakBench.Tools.BloatTest.Sample(), DateTime.Now.AddMinutes(-1), TimeSpan.FromSeconds(27)), "bufferbloat test");
                 Settle(win);
                 shot("37-network-bufferbloat");
                 win.Height = Height;

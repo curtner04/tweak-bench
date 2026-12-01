@@ -87,6 +87,10 @@ Drive wear and temperature need administrator rights. Command line: `"Tweak Benc
   breaks port forwarding. It explains bridge mode / IP passthrough.
 - **Gateway status**: the check also reads the router's (and a provider gateway's) status pages without signing in. AT&T gateways
   give their model, restarts, connection table use and event log; for other makes it says where their log is.
+- **Suggested fixes**: after the check, step-by-step fixes for common problems it found (double NAT, a weak or 2.4 GHz Wi-Fi
+  link, a crowded channel, a slow cable link, adapter power saving, an old driver, slow DNS, a provider line problem, bufferbloat),
+  with the steps for the router or gateway it recognised (AT&T, Xfinity, TP-Link Deco, eero, Netgear, ASUS and more). Offline; it
+  changes nothing itself. The check, drop report and stress tests keep their latest result, with buttons to switch back and to hide.
 - **Short blips**: losses of 1 or 2 seconds are too short to be drops, but the monitor counts them, per hour and day, notes whether
   the router missed too, and charts them.
 - **Notifications** (tick them on the monitor card): when the connection drops for 10 seconds and when it is back, and for patterns
