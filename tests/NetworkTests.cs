@@ -25,6 +25,69 @@ namespace TweakBench.Tests
             LoadTests(t);
             Alerts(t);
             Gateways(t);
+            Fixes(t);
+        }
+
+        static void Fixes(T t)
+        {
+            var a = AdapterSettings.FromValues(new Dictionary<string, string> { { "DriverDesc", "Intel(R) Ethernet Controller I226-V" }, { "DriverDate", "3-14-2023" }, { "DriverVersion", "1.1.4.3" }, { "ProviderName", "Intel" }, { "*EEE", "1" }, { "EnableGreenEthernet", "0" }, { "PnPCapabilities", "24" }, { "*SpeedDuplex", "0" } });
+            t.Check(a.PowerSavingOn.Count == 1 && a.PowerSavingOn[0] == "Energy-Efficient Ethernet", "EEE on, Green Ethernet off");
+            t.Check(a.WindowsMayTurnOff == false, "PnPCapabilities 24: Windows may not turn it off");
+            t.Equal("Auto Negotiation", a.SpeedDuplex, "speed setting 0");
+            t.Check(a.DriverDate == new DateTime(2023, 3, 14) && a.DriverIsOld(T0) && !a.InboxDriver, "driver date and age");
+            t.Check(AdapterSettings.FromValues(new Dictionary<string, string>()).WindowsMayTurnOff == true, "no PnPCapabilities: Windows may turn it off");
+
+            // The sample: Wi-Fi at -76 dBm on a crowded 2.4 GHz channel, double NAT behind an AT&T gateway, an old driver.
+            var r = NetworkCheck.Sample(T0);
+            var ids = r.Guides.Select(g => g.Id).ToList();
+            foreach (string id in new[] { "double-nat", "weak-wifi", "wifi-band", "wifi-channel", "adapter-power", "driver", "provider" })
+                t.Check(ids.Contains(id), "sample suggests " + id + " (" + string.Join(", ", ids) + ")");
+            t.Check(!ids.Contains("dns") && !ids.Contains("cable-speed"), "nothing about DNS or cables");
+            var nat = r.Guides.First(g => g.Id == "double-nat");
+            t.Check(nat.Variant.Contains("AT&T") && nat.Steps.Any(st => st.Contains("DHCPS-fixed")) && nat.Steps.Any(st => st.Contains("WAN MAC")), "AT&T passthrough steps");
+            t.Check(r.Guides.First(g => g.Id == "weak-wifi").Steps.Any(st => st.Contains("Add Deco")), "Deco mesh step");
+            t.Check(r.Guides.First(g => g.Id == "wifi-band").Steps.Any(st => st.Contains("picks the band itself")), "Deco band steering");
+            t.Equal(CheckStatus.Problem, r.Guides[0].Impact, "most important first (" + r.Guides[0].Id + ")");
+            t.Check(r.Text("x").Contains("== Suggested fixes ==") && r.Text("x").Contains("1. "), "fixes in the copied report");
+
+            // A wired PC at 100 Mbps whose link keeps dropping, with EEE on.
+            var m = new NetMeasurements
+            {
+                Path = new NetPath { Name = "Ethernet 2", Description = "Intel(R) Ethernet Controller I226-V", Up = true, Ethernet = true, SpeedBps = 100000000, Gateway = IPAddress.Parse("192.168.68.1"), Dns = { IPAddress.Parse("192.168.68.1") } },
+                Dns = { new DnsResult { Server = "192.168.68.1", Answered = true, Ms = 12 } },
+            };
+            var checks = new List<DiagCheck>
+            {
+                new DiagCheck(NetworkCheck.Connection, "Ethernet: Ethernet 2").Set(CheckStatus.Warning, "The cable connection runs at only 100 Mbps."),
+                new DiagCheck(NetworkCheck.History, "Cable link lost").Set(CheckStatus.Warning, "The network adapter reported its cable link going down 26 times in the last 7 days."),
+            };
+            var eee = AdapterSettings.FromValues(new Dictionary<string, string> { { "DriverDesc", "Intel(R) Ethernet Controller I226-V" }, { "*EEE", "1" }, { "*SpeedDuplex", "4" }, { "DriverDate", "1-10-2026" } }, k => k == "*SpeedDuplex|4" ? "100 Mbps Full Duplex" : null);
+            var wired = NetFixes.Suggest(checks, m, eee, T0);
+            ids = wired.Select(g => g.Id).ToList();
+            t.Check(ids.Contains("cable-speed") && ids.Contains("adapter-power") && !ids.Contains("driver") && !ids.Contains("weak-wifi"), "wired: cable and power saving, recent driver (" + string.Join(", ", ids) + ")");
+            t.Check(wired.First(g => g.Id == "cable-speed").Steps.Any(st => st.Contains("100 Mbps Full Duplex") && st.Contains("Auto Negotiation")), "fixed speed setting named");
+            var power = wired.First(g => g.Id == "adapter-power");
+            t.Check(power.Why.Contains("I226-V") && power.Steps.Any(st => st.Contains("Energy-Efficient Ethernet")) && power.Steps.Any(st => st.Contains("Allow the computer to turn off")), "EEE and power management steps");
+
+            // Healthy: nothing to suggest.
+            var ok = new List<DiagCheck> { new DiagCheck(NetworkCheck.Connection, "Ethernet: Ethernet 2").Set(CheckStatus.Good, "Connected at 1 Gbps.") };
+            m.Path.SpeedBps = 1000000000;
+            t.Equal(0, NetFixes.Suggest(ok, m, eee, T0).Count, "healthy: no fixes");
+
+            // Slow DNS.
+            ok.Add(new DiagCheck(NetworkCheck.DnsArea, "Name lookups (DNS)").Set(CheckStatus.Warning, "Name lookups are slow (240 ms)."));
+            var dns = NetFixes.Suggest(ok, m, eee, T0);
+            t.Check(dns.Count == 1 && dns[0].Links.Any(l => l.Value == "page:network"), "slow DNS: open the DNS chooser");
+
+            // Makes.
+            t.Equal(NetFixes.Make.Deco, NetFixes.MakeOf(new GatewayInfo { Brand = "tp-link", Title = "Deco" }), "Deco");
+            t.Equal(NetFixes.Make.TpLink, NetFixes.MakeOf(new GatewayInfo { Brand = "tp-link" }), "TP-Link");
+            t.Equal(NetFixes.Make.Att, NetFixes.MakeOf(new GatewayInfo { Reader = "att" }), "AT&T");
+            t.Equal(NetFixes.Make.Unknown, NetFixes.MakeOf(new GatewayInfo { Title = "Router" }), "unknown");
+
+            // Bufferbloat: grade C or worse gets the SQM guide with 90% limits.
+            var bloat = BloatTest.Report(BloatTest.Sample(), T0, TimeSpan.FromSeconds(27));
+            t.Check(bloat.Guides.Count == 1 && bloat.Guides[0].Id == "sqm" && bloat.Guides[0].Steps.Any(st => st.Contains("394 Mbps")), "SQM guide with limits");
         }
 
         static void Gateways(T t)

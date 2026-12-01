@@ -29,6 +29,19 @@ namespace TweakBench.Tools
         public DiagCheck Set(CheckStatus s, string summary) { Status = s; Summary = summary; return this; }
     }
 
+    /// <summary>A step-by-step fix for something a check found: why, the steps (for the make recognised, if any), shortcuts and how to confirm it worked.</summary>
+    public sealed class DiagGuide
+    {
+        public string Id = "", Title = "", Why = "", Variant = "", After = "";
+        /// <summary>How much it matters: Problem (do this first), Warning (worth doing) or Info (a nice improvement).</summary>
+        public CheckStatus Impact = CheckStatus.Info;
+        public List<string> Steps = new List<string>();
+        /// <summary>Shortcuts as (label, target): an http(s) URL, "page:&lt;id&gt;" for a Tweak Bench page, "devmgmt" for Device Manager, or "copy" for copying the report.</summary>
+        public List<KeyValuePair<string, string>> Links = new List<KeyValuePair<string, string>>();
+
+        public DiagGuide(string id, string title, CheckStatus impact) { Id = id; Title = title; Impact = impact; }
+    }
+
     public sealed class DiagOptions
     {
         /// <summary>Seconds of full load on every processor core (0 = skip).</summary>
@@ -45,6 +58,8 @@ namespace TweakBench.Tools
         public TimeSpan Took;
         public bool Cancelled;
         public List<DiagCheck> Checks = new List<DiagCheck>();
+        /// <summary>Guided fixes for what was found (network check and bufferbloat test), most useful first.</summary>
+        public List<DiagGuide> Guides = new List<DiagGuide>();
 
         public int Count(CheckStatus s) { return Checks.Count(c => c.Status == s); }
 
@@ -78,6 +93,19 @@ namespace TweakBench.Tools
                     sb.AppendLine("[" + Diagnostics.StatusWord(c.Status) + "] " + c.Name + ": " + c.Summary);
                     foreach (string d in c.Details) sb.AppendLine("    " + d);
                     foreach (string a in c.Advice) sb.AppendLine("    -> " + a);
+                }
+            }
+            if (Guides.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("== Suggested fixes ==");
+                foreach (var g in Guides)
+                {
+                    sb.AppendLine("* " + g.Title + (g.Variant.Length > 0 ? " (" + g.Variant + ")" : ""));
+                    if (g.Why.Length > 0) sb.AppendLine("    " + g.Why);
+                    for (int i = 0; i < g.Steps.Count; i++) sb.AppendLine("    " + (i + 1) + ". " + g.Steps[i]);
+                    foreach (var l in g.Links) if (l.Value.StartsWith("http", StringComparison.OrdinalIgnoreCase)) sb.AppendLine("    " + l.Key + ": " + l.Value);
+                    if (g.After.Length > 0) sb.AppendLine("    Afterwards: " + g.After);
                 }
             }
             return sb.ToString();

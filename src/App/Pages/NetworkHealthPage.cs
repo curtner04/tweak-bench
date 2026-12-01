@@ -42,6 +42,17 @@ namespace TweakBench.App
         TextBlock progressText;
         readonly StackPanel results = new StackPanel();
         readonly StackPanel chartHost = new StackPanel();
+        readonly StackPanel tabHost = new StackPanel();
+
+        /// <summary>A result the page keeps: the latest network check, drop report and stress tests, so each can be shown again or hidden.</summary>
+        sealed class Shown
+        {
+            public string Key, Label, Title, Progress;
+            public DiagReport Report;
+            public Action Charts;
+        }
+        readonly List<Shown> shown = new List<Shown>();
+        Shown current;
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         bool syncing, refreshing;
 
@@ -123,6 +134,7 @@ namespace TweakBench.App
             progressText.Margin = new Thickness(0, 0, 0, 10);
             root.Children.Add(bar);
             root.Children.Add(progressText);
+            root.Children.Add(tabHost);
             root.Children.Add(chartHost);
             root.Children.Add(results);
 
@@ -130,7 +142,7 @@ namespace TweakBench.App
             if (!Ctx.IsDemo) timer.Start();
             UpdateButtons();
             ShowMonitorState(Ctx.IsDemo ? DemoStatus() : null, Ctx.IsDemo);
-            Render();
+            Select(current);
             return root;
         }
 
@@ -200,12 +212,8 @@ namespace TweakBench.App
             Ctx.RunInBackground(busy, () => { result = work(progress, ct); }, () =>
             {
                 running = false;
-                chartHost.Children.Clear();
-                report = result;
-                reportTitle = title;
-                progressText.Text = (result.Cancelled ? "Stopped early. " : "") + "Finished " + result.Started.ToString("t") + ", took " + EventAnalyzer.Duration(result.Took) + ".";
-                UpdateButtons();
-                Render();
+                Put(new Shown { Key = title, Label = char.ToUpper(title[0]) + title.Substring(1), Title = title, Report = result,
+                    Progress = (result.Cancelled ? "Stopped early. " : "") + "Finished " + result.Started.ToString("t") + ", took " + EventAnalyzer.Duration(result.Took) + "." });
             }, ex =>
             {
                 running = false;
@@ -225,7 +233,74 @@ namespace TweakBench.App
         }
 
         /// <summary>Shows a finished report (also used by the screenshot renderer with a sample report).</summary>
-        public void Show(DiagReport r) { report = r; if (copyButton != null) { UpdateButtons(); Render(); } }
+        public void Show(DiagReport r, string key = "network check")
+        {
+            Put(new Shown { Key = key, Label = char.ToUpper(key[0]) + key.Substring(1), Title = key, Report = r, Progress = "" });
+        }
+
+        /// <summary>Keeps a result (replacing the previous one of its kind) and shows it.</summary>
+        void Put(Shown s)
+        {
+            shown.RemoveAll(x => x.Key == s.Key);
+            shown.Add(s);
+            Select(s);
+        }
+
+        void Select(Shown s)
+        {
+            current = s;
+            report = s == null ? null : s.Report;
+            reportTitle = s == null ? "network check" : s.Title;
+            if (copyButton == null) return;   // not built yet: Build renders it
+            progressText.Text = s == null ? "" : s.Progress ?? "";
+            chartHost.Children.Clear();
+            if (s != null && s.Charts != null) s.Charts();
+            ShowTabs();
+            UpdateButtons();
+            Render();
+        }
+
+        /// <summary>Hides the result on screen; the one shown before it (if any) comes back.</summary>
+        void HideCurrent()
+        {
+            if (current == null) return;
+            shown.Remove(current);
+            Select(shown.LastOrDefault());
+        }
+
+        /// <summary>One button per kept result, to switch between them, and one to hide the one on screen.</summary>
+        void ShowTabs()
+        {
+            tabHost.Children.Clear();
+            SetLabel(reportButton, current != null && current.Key == "drop report" ? "Hide drop report" : "Show drop report");
+            if (current == null) return;
+            var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            if (shown.Count > 1)
+            {
+                var label = Ui.Text("Results:", "Muted", false, 12);
+                label.VerticalAlignment = VerticalAlignment.Center;
+                label.Margin = new Thickness(0, 0, 8, 0);
+                row.Children.Add(label);
+                foreach (var s in shown)
+                {
+                    var item = s;
+                    var b = Ui.Button(s.Label, () => Select(item), s == current ? "Primary" : "Ghost", s == current ? "Shown below" : "Show the " + s.Title + " again");
+                    b.Margin = new Thickness(0, 0, 6, 4);
+                    row.Children.Add(b);
+                }
+            }
+            var hide = Ui.IconButton("\uE711", "Hide " + current.Title.Split('(')[0].Trim(), HideCurrent, "Ghost", shown.Count > 1 ? "Hide it and go back to the previous result" : "Hide it");
+            hide.Margin = new Thickness(0, 0, 0, 4);
+            row.Children.Add(hide);
+            tabHost.Children.Add(row);
+        }
+
+        static void SetLabel(Button b, string text)
+        {
+            var panel = b == null ? null : b.Content as StackPanel;
+            var t = panel == null ? null : panel.Children.OfType<TextBlock>().LastOrDefault();
+            if (t != null) t.Text = text;
+        }
 
         void Render()
         {
@@ -236,6 +311,86 @@ namespace TweakBench.App
                 return;
             }
             DiagnosticsPage.RenderChecks(results, report);
+            var fixes = Guides(report, current != null && current.Key == "network check");
+            if (fixes != null) results.Children.Insert(Math.Min(1, results.Children.Count), fixes);
+        }
+
+        // ------------------------------------------------------------------ guided fixes
+
+        /// <summary>The "Suggested fixes" section: one card per guide, the first one open.</summary>
+        FrameworkElement Guides(DiagReport r, bool isCheck)
+        {
+            if (r.Guides.Count == 0)
+            {
+                if (!isCheck || r.Cancelled || r.Checks.Any(c => c.Status == CheckStatus.Problem)) return null;
+                var none = Ui.Note("No changes suggested: Tweak Bench found nothing common and fixable in your setup.", "Good");
+                none.Margin = new Thickness(0, 10, 0, 0);
+                return none;
+            }
+            var panel = new StackPanel();
+            var section = Ui.Section("Suggested fixes", "Common changes that should help, with the steps for the equipment Tweak Bench recognised. Tweak Bench does not change these for you; menu names can differ a little between models and firmware versions.");
+            section.Margin = new Thickness(0, 14, 0, 4);
+            panel.Children.Add(section);
+            bool first = true;
+            foreach (var g in r.Guides)
+            {
+                var head = new DockPanel { LastChildFill = true };
+                string k = g.Impact == CheckStatus.Problem ? "Bad" : g.Impact == CheckStatus.Warning ? "Warn" : "Info";
+                var pill = Ui.Pill(g.Impact == CheckStatus.Problem ? "Do this first" : g.Impact == CheckStatus.Warning ? "Worth doing" : "Nice to have", k, k + "Bg");
+                pill.Margin = new Thickness(0, 0, 10, 0);
+                pill.VerticalAlignment = VerticalAlignment.Center;
+                head.Children.Add(pill);
+                head.Children.Add(Ui.Text(g.Title + (g.Variant.Length > 0 ? "  ·  " + g.Variant : ""), "Text", true, 13, true));
+
+                var body = new StackPanel { Margin = new Thickness(0, 8, 0, 2) };
+                if (g.Why.Length > 0) body.Children.Add(Ui.Para(g.Why, "Muted", 12));
+                for (int i = 0; i < g.Steps.Count; i++)
+                {
+                    var grid = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+                    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    var n = Ui.Text((i + 1) + ".", "Muted", true, 12);
+                    var t = Ui.Para(g.Steps[i], "Text", 12);
+                    Grid.SetColumn(t, 1);
+                    grid.Children.Add(n);
+                    grid.Children.Add(t);
+                    body.Children.Add(grid);
+                }
+                if (g.Links.Count > 0)
+                {
+                    var links = new WrapPanel { Margin = new Thickness(24, 8, 0, 0) };
+                    foreach (var l in g.Links)
+                    {
+                        var target = l.Value;
+                        var b = Ui.Button(l.Key, () => OpenLink(target), "Ghost", target.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? target : null);
+                        b.Margin = new Thickness(0, 0, 8, 0);
+                        links.Children.Add(b);
+                    }
+                    body.Children.Add(links);
+                }
+                if (g.After.Length > 0) { var a = Ui.Para("Afterwards: " + g.After, "Muted", 12); a.Margin = new Thickness(0, 8, 0, 0); body.Children.Add(a); }
+
+                var ex = new Expander { Header = head, Content = body, IsExpanded = first };
+                first = false;
+                var card = Ui.Card(ex);
+                card.Margin = new Thickness(0, 4, 0, 4);
+                panel.Children.Add(card);
+            }
+            return panel;
+        }
+
+        /// <summary>Opens a guide's shortcut. Only opens things; nothing is changed.</summary>
+        void OpenLink(string target)
+        {
+            try
+            {
+                if (target == "copy") { Copy(); return; }
+                if (target.StartsWith("page:", StringComparison.Ordinal)) { Ctx.Navigate(target.Substring(5)); return; }
+                if (target == "devmgmt") { Process.Start(new ProcessStartInfo("devmgmt.msc") { UseShellExecute = true })?.Dispose(); return; }
+                if (target.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose();
+            }
+            catch (Exception ex) { Ctx.SetStatus("Could not open it: " + ex.Message, true); }
         }
 
         // ------------------------------------------------------------------ the monitor
@@ -302,6 +457,7 @@ namespace TweakBench.App
 
         void ShowMonitorReport()
         {
+            if (current != null && current.Key == "drop report") { HideCurrent(); return; }
             int days = ReportDays[Math.Max(0, rangeBox.SelectedIndex)];
             DateTime now = DateTime.Now, from = now.AddDays(-days);
             if (Ctx.IsDemo)
@@ -328,12 +484,9 @@ namespace TweakBench.App
                 catch (Exception ex) { Ctx.SetStatus("The drop report could not be read: " + ex.Message, true); return; }
                 Ctx.OnUi(() =>
                 {
-                    ShowCharts(drops, minutes, from, now, marks);
-                    report = result;
-                    reportTitle = "drop report (" + rangeBox.Text.ToLowerInvariant() + ")";
-                    progressText.Text = "Drop report for the " + rangeBox.Text.ToLowerInvariant() + ".";
-                    UpdateButtons();
-                    Render();
+                    string range = rangeBox.Text.ToLowerInvariant();
+                    Put(new Shown { Key = "drop report", Label = "Drop report", Title = "drop report (" + range + ")", Report = result, Progress = "Drop report for the " + range + ".",
+                        Charts = () => ShowCharts(drops, minutes, from, now, marks) });
                 });
             });
         }
@@ -341,10 +494,7 @@ namespace TweakBench.App
         /// <summary>Shows a drop report with its activity charts (also used by the screenshot renderer with sample data).</summary>
         public void ShowReport(DiagReport r, List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to, List<NetMark> marks = null)
         {
-            ShowCharts(drops, minutes, from, to, marks);
-            report = r;
-            reportTitle = "drop report";
-            if (copyButton != null) { UpdateButtons(); Render(); }
+            Put(new Shown { Key = "drop report", Label = "Drop report", Title = "drop report", Report = r, Progress = "", Charts = () => ShowCharts(drops, minutes, from, to, marks) });
         }
 
         public static List<NetMinute> DemoMinutes(DateTime now)
