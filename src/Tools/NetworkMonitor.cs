@@ -803,6 +803,7 @@ namespace TweakBench.Tools
             int slow = all.Count(d => d.Kind == NetDrop.KindSlow), dns = all.Count(d => d.Kind == NetDrop.KindDns);
             if (slow > 0) c.Details.Add(slow + " slow spell(s)");
             if (dns > 0) c.Details.Add(dns + " DNS failure(s)");
+            c.Details.Add("Only times the monitor was running are covered. Check my network also lists what Windows itself logged (Wi-Fi disconnects, cable link loss).");
             return c;
         }
 
@@ -870,7 +871,7 @@ namespace TweakBench.Tools
                     else
                     {
                         c.Advice.Add("Try another network cable and another port on the router or switch, and make sure the plug clicks in.");
-                        c.Advice.Add("Install the latest network driver from the motherboard or PC maker. Some adapters (for example Intel I225-V) need a firmware update from the maker.");
+                        c.Advice.Add("Install the latest network driver from the motherboard or PC maker. Some adapters (for example Intel I225-V and I226-V) need a firmware update from the maker.");
                     }
                     break;
                 case NetDrop.CauseWifiLink:

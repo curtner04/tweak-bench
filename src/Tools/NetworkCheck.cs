@@ -489,6 +489,8 @@ namespace TweakBench.Tools
                     "The network adapter reported its cable link going down " + Times(linkDown.Count) + " " + span + ".");
                 c.Details.Add("Most recent: " + linkDown.Last().Time.ToString("g", CultureInfo.CurrentCulture) + " (" + linkDown.Last().Provider + ")");
                 c.Advice.Add("A link that drops while the PC is in use is a cable, plug, port or driver problem. Try another cable and router port, and install the latest network driver from the motherboard or PC maker.");
+                if (linkDown.Any(e => e.Provider.StartsWith("e2f", StringComparison.OrdinalIgnoreCase)))
+                    c.Advice.Add("Intel 2.5 Gbps adapters (I225-V, I226-V) are known for link drops. Install Intel's latest driver and, if it continues, try turning off Energy-Efficient Ethernet in the adapter's Advanced properties.");
                 list.Add(c);
             }
             if (resets.Count > 0)
@@ -510,7 +512,7 @@ namespace TweakBench.Tools
             {
                 // Timeouts cluster around drops; spread over many hours they point at the DNS server itself.
                 int hours = dnsTimeouts.Select(e => e.Time.ToString("yyyyMMddHH", CultureInfo.InvariantCulture)).Distinct().Count();
-                dnsCheck.Set(hours >= 5 ? CheckStatus.Warning : CheckStatus.Info, "No DNS server answered in time " + Times(dnsTimeouts.Count) + " " + span + ", in " + hours + " different hour(s).");
+                dnsCheck.Set(hours >= 5 ? CheckStatus.Warning : CheckStatus.Info, "Name lookups timed out " + Times(dnsTimeouts.Count) + " " + span + " because no DNS server answered in time" + (hours > 1 ? " (in " + hours + " different hours)." : "."));
                 dnsCheck.Details.Add("Most recent: " + dnsTimeouts.Last().Time.ToString("g", CultureInfo.CurrentCulture));
                 if (hours >= 5) dnsCheck.Advice.Add("If these happen while the connection otherwise works, switch to a public DNS on the Network page. If they come with drops, fix the drops first.");
             }
