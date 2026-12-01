@@ -45,14 +45,14 @@ namespace TweakBench.App
         readonly StackPanel tabHost = new StackPanel();
 
         /// <summary>A result the page keeps: the latest network check, drop report and stress tests, so each can be shown again or hidden.</summary>
-        sealed class Shown
+        sealed class ShownResult
         {
             public string Key, Label, Title, Progress;
             public DiagReport Report;
             public Action Charts;
         }
-        readonly List<Shown> shown = new List<Shown>();
-        Shown current;
+        readonly List<ShownResult> shown = new List<ShownResult>();
+        ShownResult current;
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         bool syncing, refreshing;
 
@@ -212,7 +212,7 @@ namespace TweakBench.App
             Ctx.RunInBackground(busy, () => { result = work(progress, ct); }, () =>
             {
                 running = false;
-                Put(new Shown { Key = title, Label = char.ToUpper(title[0]) + title.Substring(1), Title = title, Report = result,
+                Put(new ShownResult { Key = title, Label = char.ToUpper(title[0]) + title.Substring(1), Title = title, Report = result,
                     Progress = (result.Cancelled ? "Stopped early. " : "") + "Finished " + result.Started.ToString("t") + ", took " + EventAnalyzer.Duration(result.Took) + "." });
             }, ex =>
             {
@@ -235,18 +235,18 @@ namespace TweakBench.App
         /// <summary>Shows a finished report (also used by the screenshot renderer with a sample report).</summary>
         public void Show(DiagReport r, string key = "network check")
         {
-            Put(new Shown { Key = key, Label = char.ToUpper(key[0]) + key.Substring(1), Title = key, Report = r, Progress = "" });
+            Put(new ShownResult { Key = key, Label = char.ToUpper(key[0]) + key.Substring(1), Title = key, Report = r, Progress = "" });
         }
 
         /// <summary>Keeps a result (replacing the previous one of its kind) and shows it.</summary>
-        void Put(Shown s)
+        void Put(ShownResult s)
         {
             shown.RemoveAll(x => x.Key == s.Key);
             shown.Add(s);
             Select(s);
         }
 
-        void Select(Shown s)
+        void Select(ShownResult s)
         {
             current = s;
             report = s == null ? null : s.Report;
@@ -485,7 +485,7 @@ namespace TweakBench.App
                 Ctx.OnUi(() =>
                 {
                     string range = rangeBox.Text.ToLowerInvariant();
-                    Put(new Shown { Key = "drop report", Label = "Drop report", Title = "drop report (" + range + ")", Report = result, Progress = "Drop report for the " + range + ".",
+                    Put(new ShownResult { Key = "drop report", Label = "Drop report", Title = "drop report (" + range + ")", Report = result, Progress = "Drop report for the " + range + ".",
                         Charts = () => ShowCharts(drops, minutes, from, now, marks) });
                 });
             });
@@ -494,7 +494,7 @@ namespace TweakBench.App
         /// <summary>Shows a drop report with its activity charts (also used by the screenshot renderer with sample data).</summary>
         public void ShowReport(DiagReport r, List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to, List<NetMark> marks = null)
         {
-            Put(new Shown { Key = "drop report", Label = "Drop report", Title = "drop report", Report = r, Progress = "", Charts = () => ShowCharts(drops, minutes, from, to, marks) });
+            Put(new ShownResult { Key = "drop report", Label = "Drop report", Title = "drop report", Report = r, Progress = "", Charts = () => ShowCharts(drops, minutes, from, to, marks) });
         }
 
         public static List<NetMinute> DemoMinutes(DateTime now)
