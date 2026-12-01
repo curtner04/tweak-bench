@@ -656,8 +656,15 @@ namespace TweakBench.Tools
             var tracker = new ActivityTracker();
             var activity = new List<ActivitySample>();
             DateTime nextActivity = DateTime.MinValue;
+            var alertPolicy = new AlertPolicy();
+            var alertSettings = AlertSettings.Read();
+            DateTime nextAlertRead = DateTime.Now.AddSeconds(30), nextAlertShow = DateTime.MinValue;
+            var alertQueue = new Queue<NetAlert>();
+            var recentDrops = new List<NetDrop>();
+            var recentMinutes = new List<NetMinute>();
             var clock = Stopwatch.StartNew();
             long tick = 0;
+            using (var notifier = new TrayNotifier())
             using (var pRouter = new Ping())
             using (var pCf = new Ping())
             using (var pGg = new Ping())
@@ -717,7 +724,25 @@ namespace TweakBench.Tools
                     detector.Feed(s);
                     if (now.Date != today) { today = now.Date; dropsToday = 0; }
                     Annotate(detector, activity);
+                    var justFinished = detector.Finished.ToList();
+                    recentDrops.AddRange(justFinished);
+                    recentDrops.RemoveAll(d => d.Start < now.AddHours(-1));
+                    recentMinutes.AddRange(detector.FinishedMinutes);
+                    recentMinutes.RemoveAll(m => m.Time < now.AddMinutes(-60));
                     Save(detector, ref dropsToday);
+
+                    // ---- notifications (alerts.json, read every 30 seconds)
+                    if (now >= nextAlertRead) { alertSettings = AlertSettings.Read(); nextAlertRead = now.AddSeconds(30); }
+                    if (alertSettings.Drops || alertSettings.Patterns)
+                        foreach (var alert in alertPolicy.Step(now, detector.State, detector.Since, justFinished, recentDrops, recentMinutes.Sum(m => m.Blips), alertSettings))
+                            if (alertQueue.Count < 5) alertQueue.Enqueue(alert);
+                    if (alertQueue.Count > 0 && now >= nextAlertShow)
+                    {
+                        var alert = alertQueue.Dequeue();
+                        if (!notifier.Show(alert.Title, alert.Text, alert.Kind == "down" || alert.Kind == "flapping")) status.LastError = "Notification: " + notifier.LastError;
+                        nextAlertShow = now.AddSeconds(8);
+                    }
+                    notifier.Tick();
 
                     if (now >= nextStatus)
                     {

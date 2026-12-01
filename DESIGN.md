@@ -342,6 +342,13 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
   queries from separate UDP ports, holds them 15 s while pinging the router and 1.1.1.1 every 250 ms, then pings 5 s more. Problem
   when >= 5% of connects fail, internet loss rises to >= 5%, or the internet is gone afterwards; the router's own loss says whether
   the router or what is past it gave up. `Judge` for both is pure.
+- **Notifications** (`NetworkAlerts.cs`): `alerts.json` in the log folder (`Drops`, `Patterns`, `MinDropSeconds`, both off by
+  default) is written by the page and re-read by the monitor every 30 s, so no restart. `AlertPolicy` (pure): "down" once a drop has
+  lasted MinDropSeconds, "back" when it ends (drops at least that long); 4 drop alerts in 10 minutes pause them for 30 minutes with one
+  "keeps dropping" alert; patterns (3+ drops or 20+ blips in the last hour, a finished drop with an activity spike) at most every 2
+  hours per kind. `TrayNotifier` shows them without WinRT: a message-only STATIC window, a tray icon (`Shell_NotifyIcon` NIM_ADD) and
+  its balloon (NIF_INFO), which Windows 10/11 turn into a normal notification; the icon is removed after 10 s. The monitor shows at
+  most one every 8 s from a queue of 5.
 - **Page**: toolbar (Check my network, Stop, Copy report, Choose DNS… = Network page), the monitor card (switch, live status from
   `status.json` every 2 s, report range, Show drop report, Mark a change…, Open log folder) and results drawn by `DiagnosticsPage.RenderChecks`.
 

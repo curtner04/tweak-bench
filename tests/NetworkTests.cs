@@ -23,6 +23,55 @@ namespace TweakBench.Tests
             Blips(t);
             BeforeAfter(t);
             LoadTests(t);
+            Alerts(t);
+        }
+
+        static void Alerts(T t)
+        {
+            var on = new AlertSettings { Drops = true, Patterns = true };
+            var p = new AlertPolicy();
+            DateTime start = T0;
+            t.Equal(0, p.Step(start.AddSeconds(5), "drop", start, null, null, 0, on).Count, "5 seconds down: not yet");
+            var down = p.Step(start.AddSeconds(10), "drop", start, null, null, 0, on);
+            t.Check(down.Count == 1 && down[0].Kind == "down", "10 seconds down: one alert");
+            t.Equal(0, p.Step(start.AddSeconds(11), "drop", start, null, null, 0, on).Count, "only once per drop");
+            var d1 = new NetDrop { Kind = NetDrop.KindDrop, Start = start, End = start.AddSeconds(28), Seconds = 28, Cause = NetDrop.CauseProvider };
+            var back = p.Step(start.AddSeconds(30), "online", null, new List<NetDrop> { d1 }, new List<NetDrop> { d1 }, 0, on);
+            t.Check(back.Count == 1 && back[0].Kind == "back" && back[0].Text.Contains("28 seconds"), "back online with the length: " + string.Join(" | ", back));
+            var shortDrop = new NetDrop { Kind = NetDrop.KindDrop, Start = start.AddMinutes(1), Seconds = 4, Cause = NetDrop.CauseProvider };
+            t.Equal(0, p.Step(start.AddMinutes(1).AddSeconds(5), "online", null, new List<NetDrop> { shortDrop }, new List<NetDrop> { d1, shortDrop }, 0, on).Count, "a 4-second drop is not announced");
+            var third = new NetDrop { Kind = NetDrop.KindDrop, Start = start.AddMinutes(2), Seconds = 5, Cause = NetDrop.CauseProvider };
+            var pattern = p.Step(start.AddMinutes(2).AddSeconds(6), "online", null, new List<NetDrop> { third }, new List<NetDrop> { d1, shortDrop, third }, 0, on);
+            t.Check(pattern.Any(a => a.Kind == "drops" && a.Title.StartsWith("3 drops")), "three drops in an hour");
+            t.Check(!p.Step(start.AddMinutes(20), "online", null, null, new List<NetDrop> { d1, shortDrop, third }, 0, on).Any(a => a.Kind == "drops"), "not again within 2 hours");
+            t.Check(p.Step(start.AddHours(2).AddMinutes(3), "online", null, null, new List<NetDrop> { d1, shortDrop, third }, 0, on).Any(a => a.Kind == "drops"), "again after 2 hours");
+            t.Check(p.Step(start.AddMinutes(30), "online", null, null, null, 25, on).Any(a => a.Kind == "blips"), "25 blips in an hour");
+
+            var f = new AlertPolicy();
+            var alerts = new List<NetAlert>();
+            for (int i = 0; i < 3; i++)
+            {
+                DateTime s0 = T0.AddMinutes(i * 2);
+                alerts.AddRange(f.Step(s0.AddSeconds(10), "drop", s0, null, null, 0, new AlertSettings { Drops = true }));
+                alerts.AddRange(f.Step(s0.AddSeconds(40), "online", null, new List<NetDrop> { new NetDrop { Kind = NetDrop.KindDrop, Start = s0, Seconds = 30, Cause = NetDrop.CauseRouter } }, null, 0, new AlertSettings { Drops = true }));
+            }
+            t.Equal(1, alerts.Count(a => a.Kind == "flapping"), "flapping: one pause alert");
+            t.Equal(4, alerts.Count(a => a.Kind == "down" || a.Kind == "back"), "then drop alerts pause: " + string.Join(" | ", alerts));
+
+            var spikeDrop = NetMonitorReport.SampleDrops(T0).Last();
+            t.Check(new AlertPolicy().Step(T0, "online", null, new List<NetDrop> { spikeDrop }, new List<NetDrop> { spikeDrop }, 0, new AlertSettings { Patterns = true }).Any(a => a.Kind == "spike" && a.Text.Contains("Jancy")), "drop after a spike");
+            t.Equal(0, new AlertPolicy().Step(T0.AddMinutes(1), "drop", T0, new List<NetDrop> { spikeDrop }, new List<NetDrop> { spikeDrop, spikeDrop, spikeDrop }, 99, new AlertSettings()).Count, "all off: nothing");
+
+            string old = Environment.GetEnvironmentVariable("TWEAKBENCH_DATA");
+            try
+            {
+                Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", Path.Combine(t.TempFolder(), "alerts"));
+                t.Check(!AlertSettings.Read().Drops && !AlertSettings.Read().Patterns, "off by default");
+                new AlertSettings { Drops = true, MinDropSeconds = 1 }.Save();
+                var back2 = AlertSettings.Read();
+                t.Check(back2.Drops && !back2.Patterns && back2.MinDropSeconds == 3, "saved, with the minimum kept");
+            }
+            finally { Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", old); }
         }
 
         static PingStats Pings(int sent, int lost, double ms)

@@ -1,5 +1,9 @@
 # Tweak Bench changelog
 
+## 1.8.0 - 2026-12-01
+
+- Network health: **notifications** from the drop monitor, each switched on separately on the monitor card (both off until you tick them). **Drops**: a notification when the internet has been down for 10 seconds and another when it is back, with how long and where; if the connection keeps flapping, they pause for 30 minutes and say so. **Patterns**: 3 or more drops in an hour, 20 or more short blips in an hour, or a drop right after heavy network activity (naming the app), each at most every 2 hours. **Send a test notification** shows one. They are ordinary Windows notifications, so Do not disturb and Settings > System > Notifications apply.
+
 ## 1.7.0 - 2026-12-01
 
 - Network health: **Stress tests**. **Bufferbloat test** downloads and then uploads as fast as possible for 10 seconds each (Cloudflare's speed test) while pinging, and grades how much slower the connection answers when full (A+ to F), with the speeds and how to set SQM / smart queueing in the router. **Connection burst test** opens 250 to 2,000 connections within 5 seconds, like a browser restoring many tabs, holds them 15 seconds and says whether the router and the internet kept answering, and if not, which one gave up.

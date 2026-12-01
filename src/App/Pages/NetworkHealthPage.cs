@@ -31,6 +31,8 @@ namespace TweakBench.App
 
         Button checkButton, stopButton, copyButton, reportButton, folderButton, dnsButton, markButton, bloatButton, burstButton;
         ComboBox burstBox;
+        CheckBox dropAlertBox, patternAlertBox;
+        TrayNotifier testNotifier;
         readonly StackPanel markPanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
         CheckBox monitorBox;
         ComboBox rangeBox;
@@ -94,7 +96,13 @@ namespace TweakBench.App
             reportButton = Ui.IconButton("", "Show drop report", ShowMonitorReport, "Ghost", "What the monitor recorded, with likely causes and what to do");
             folderButton = Ui.IconButton("", "Open log folder", OpenFolder, "Ghost", "The monitor's log files (drops.jsonl, one minutes file per day)");
             markButton = Ui.IconButton("\uE70F", "Mark a change…", ToggleMarks, "Ghost", "Note something you changed (a new router, a setting, a cable) so the drop report compares before and after");
-            var card = Ui.Card(Ui.Stack(6, head, text, monitorBox, statusRow, Ui.Row(12, rangeBox, reportButton, markButton, folderButton), markPanel));
+            var alerts = AlertSettings.Read();
+            dropAlertBox = new CheckBox { Content = "Notify me when the connection drops (after 10 seconds) and when it is back", IsChecked = alerts.Drops, Margin = new Thickness(0, 2, 0, 0) };
+            patternAlertBox = new CheckBox { Content = "Notify me about patterns: repeated drops, frequent blips, a drop right after heavy activity", IsChecked = alerts.Patterns };
+            dropAlertBox.Click += (s, e) => SaveAlerts();
+            patternAlertBox.Click += (s, e) => SaveAlerts();
+            var testAlert = Ui.Button("Send a test notification", TestAlert, "Link", "Shows a notification the way the monitor would");
+            var card = Ui.Card(Ui.Stack(6, head, text, monitorBox, statusRow, dropAlertBox, patternAlertBox, testAlert, Ui.Row(12, rangeBox, reportButton, markButton, folderButton), markPanel));
             card.Margin = new Thickness(0, 0, 0, 14);
             root.Children.Add(card);
 
@@ -135,6 +143,7 @@ namespace TweakBench.App
             monitorBox.IsEnabled = !syncing && !Ctx.IsDemo;
             reportButton.IsEnabled = !running;
             markButton.IsEnabled = !Ctx.IsDemo;
+            dropAlertBox.IsEnabled = patternAlertBox.IsEnabled = !Ctx.IsDemo;
             rangeBox.IsEnabled = !running;
             stopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
             copyButton.IsEnabled = report != null && !running;
@@ -417,6 +426,33 @@ namespace TweakBench.App
             var card = Ui.Card(panel);
             card.Margin = new Thickness(0, 0, 0, 14);
             chartHost.Children.Add(card);
+        }
+
+        // ------------------------------------------------------------------ notifications
+
+        void SaveAlerts()
+        {
+            var a = AlertSettings.Read();
+            a.Drops = dropAlertBox.IsChecked == true;
+            a.Patterns = patternAlertBox.IsChecked == true;
+            try { a.Save(); }
+            catch (Exception ex) { Ctx.SetStatus("The notification setting could not be saved: " + ex.Message, true); return; }
+            bool on = NetMonitorControl.IsRunning();
+            Ctx.SetStatus((a.Drops || a.Patterns ? "Notifications on." : "Notifications off.") + (on || !(a.Drops || a.Patterns) ? " The monitor picks this up within 30 seconds." : " They come from the drop monitor, so turn it on too."), false);
+        }
+
+        void TestAlert()
+        {
+            if (testNotifier == null) testNotifier = new TrayNotifier();
+            if (!testNotifier.Show("Back online", "The connection was down for 28 seconds: modem or internet provider. (This is a test.)", false))
+            {
+                Ctx.SetStatus("Windows did not show it: " + testNotifier.LastError + ". Check Settings > System > Notifications.", true);
+                return;
+            }
+            Ctx.SetStatus("Sent. If nothing appeared, check that notifications are on for Tweak Bench in Settings > System > Notifications, and that Do not disturb is off.", false);
+            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(TrayNotifier.ShowSeconds + 1) };
+            t.Tick += (s, e) => { t.Stop(); if (testNotifier != null) { testNotifier.Dispose(); testNotifier = null; } };
+            t.Start();
         }
 
         // ------------------------------------------------------------------ marked changes
