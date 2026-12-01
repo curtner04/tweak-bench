@@ -288,7 +288,7 @@ namespace TweakBench.App
                     row.Children.Add(b);
                 }
             }
-            var hide = Ui.IconButton("\uE711", "Hide", HideCurrent, "Ghost", shown.Count > 1 ? "Hide it and go back to the previous result" : "Hide it");
+            var hide = Ui.IconButton("\uE711", shown.Count > 1 ? "Hide" : "Hide " + current.Title.Split('(')[0].Trim(), HideCurrent, "Ghost", shown.Count > 1 ? "Hide it and go back to the previous result" : "Hide it");
             hide.Margin = new Thickness(0, 0, 0, 4);
             row.Children.Add(hide);
             tabHost.Children.Add(row);
