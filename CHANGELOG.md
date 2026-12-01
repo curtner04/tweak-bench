@@ -1,5 +1,16 @@
 # Tweak Bench changelog
 
+## 1.4.0 - 2026-12-01
+
+- New: **Network health** (under Tools). **Check my network** takes about 15 seconds and tests each step to the internet separately, so a problem can be pinned to one of them, with what to do:
+  - **This PC's connection**: the adapter in use, its link speed (a cable stuck at 100 Mbps is pointed out), packet errors during the test, and VPNs or second connections.
+  - **Wi-Fi**: signal strength, band (2.4, 5 or 6 GHz), channel, standard and link rate, how many other networks share the channel, and whether your router also offers the network on 5 GHz. Read with Windows' Wi-Fi API, so it works in every display language; since Windows 11 24H2 this needs location access for desktop apps (the page says how).
+  - **Router**, **Internet** (1.1.1.1 and 8.8.8.8) and **DNS**: losses, typical and worst answer times, spikes and jitter. DNS servers are asked directly, so the Windows cache cannot hide a failure. Windows' own connection test page shows sign-in pages (hotel or guest Wi-Fi) and filtering proxies.
+  - **Where the trouble is**: one verdict (this PC or Wi-Fi, the router, the modem or provider, or DNS), and a router that ignores pings is not mistaken for a fault.
+  - **Recent drops**: Windows' records from the last 7 days of Wi-Fi disconnects (with Windows' reason, leaving out sleep, shutdown and your own disconnects), cable link loss, adapter resets, DNS timeouts, IP address conflicts and failed DHCP.
+- **Drop monitor**: switch it on and it checks the router and the internet every second and DNS every 30 seconds, in the background, without a window or administrator rights, also while Tweak Bench is closed (it starts when you sign in). Every drop is logged with its length and where it happened: this PC's Wi-Fi or cable, the Wi-Fi link to the router, the router, or the modem and internet provider. Slow spells (with whether the delay was before or beyond the router) and DNS failures are logged too; one- or two-second blips and sleep are not counted as drops. **Show drop report** sums it up for the last 24 hours, 7 or 30 days: time online, drops by cause with advice, and every event with its time, to give to your provider. The log stays on this PC (`logs\network`, minutes kept 35 days, drops 180 days).
+- Command line: `--network-check [file]`, `--network-report [--days N] [file]`.
+
 ## 1.3.0 - 2026-11-23
 
 - New: **Diagnostics** (under Tools). **Run diagnostic** checks the PC in about a minute and explains each result in plain words, with what to do:

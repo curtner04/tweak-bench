@@ -1,0 +1,295 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using TweakBench.Tools;
+
+namespace TweakBench.Tests
+{
+    /// <summary>Tests for Network health: probe parsing, the check's verdicts, drop detection and attribution, event analysis and the log files. Synthetic data only.</summary>
+    public static class NetworkTests
+    {
+        public static void Run(T t)
+        {
+            Probes(t);
+            Verdicts(t);
+            Detector(t);
+            Events(t);
+            LogFiles(t);
+        }
+
+        static void Probes(T t)
+        {
+            byte[] q = NetProbe.DnsQuery(0x1234, "www.msftconnecttest.com");
+            t.Equal((byte)0x12, q[0], "query id high byte");
+            t.Equal((byte)0x01, q[2], "recursion desired");
+            t.Equal((byte)3, q[12], "first label length");
+            t.Equal((byte)1, q[q.Length - 1], "class IN");
+            var reply = new byte[] { 0x12, 0x34, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0 };
+            t.Equal(0, NetProbe.DnsRcode(reply, reply.Length, 0x1234), "answer found");
+            reply[3] = 0x83;
+            t.Equal(3, NetProbe.DnsRcode(reply, reply.Length, 0x1234), "no such name still answers");
+            t.Equal(-1, NetProbe.DnsRcode(reply, reply.Length, 0x9999), "other id ignored");
+            reply[2] = 0x01;
+            t.Equal(-1, NetProbe.DnsRcode(reply, reply.Length, 0x1234), "a question is not an answer");
+            t.Throws<ArgumentException>(() => NetProbe.DnsQuery(1, "a..b"), "empty label refused");
+
+            var s = new PingStats { Sent = 10, Lost = 1, Times = { 10, 12, 10, 11, 10, 200, 10, 11, 10 } };
+            t.Equal(10.0, s.Median, "median");
+            t.Equal(1, s.Spikes, "one spike");
+            t.Check(Math.Abs(s.LossPct - 10) < 0.001, "loss percent");
+            t.Check(s.Jitter > 40, "a spike raises jitter");
+            t.Equal("1 Gbps", NetProbe.Speed(1000000000), "speed text");
+            t.Equal("100 Mbps", NetProbe.Speed(100000000), "speed text Mbps");
+            t.Check(NetProbe.IsVpnName("WireGuard Tunnel") && !NetProbe.IsVpnName("Intel(R) Ethernet Controller I225-V"), "VPN names");
+
+            var w = new WifiInfo { Ssid = "Home", Bssid = "aa:aa:aa:aa:aa:01", FrequencyMhz = 2437 };
+            NetProbe.ApplyScan(w, new List<Tuple<string, string, int>>
+            {
+                Tuple.Create("Home", "aa:aa:aa:aa:aa:01", 2437), Tuple.Create("Home", "aa:aa:aa:aa:aa:02", 5180),
+                Tuple.Create("Next door", "bb:bb:bb:bb:bb:01", 2437), Tuple.Create("Other", "cc:cc:cc:cc:cc:01", 2462),
+            });
+            t.Equal(1, w.SameChannel, "one neighbour on the channel");
+            t.Check(w.OtherBandAvailable, "5 GHz twin found");
+            t.Equal("2.4 GHz", w.Band, "band from frequency");
+            t.Equal("6 GHz", new WifiInfo { FrequencyMhz = 5975, Channel = 5 }.Band, "6 GHz is not mistaken for 2.4 GHz channel 5");
+            t.Equal("5 GHz", new WifiInfo { Channel = 36 }.Band, "band from channel");
+            t.Equal(-76, new WifiInfo { Quality = 48 }.Dbm, "dBm estimated from quality");
+        }
+
+        static PingStats Good(double ms) { var s = new PingStats { Label = "x", Sent = 40 }; for (int i = 0; i < 40; i++) s.Times.Add(ms); return s; }
+        static PingStats Dead() { return new PingStats { Label = "x", Sent = 40, Lost = 40 }; }
+
+        static NetMeasurements Healthy(bool wifi)
+        {
+            return new NetMeasurements
+            {
+                Path = new NetPath { Name = "Net", Description = "Adapter", Up = true, Wireless = wifi, Ethernet = !wifi, SpeedBps = 1000000000, Gateway = IPAddress.Parse("192.168.1.1"), Dns = { IPAddress.Parse("192.168.1.1") } },
+                Wifi = wifi ? new WifiInfo { Connected = true, Ssid = "Home", Quality = 90, Rssi = -55, Channel = 36, FrequencyMhz = 5180, RxMbps = 866, TxMbps = 866, SameChannel = 1 } : null,
+                Router = Good(wifi ? 3 : 0.5), Cloudflare = Good(15), Google = Good(18),
+                Dns = { new DnsResult { Server = "192.168.1.1", Answered = true, Rcode = 0, Ms = 12 } },
+                Web = "ok", WebMs = 40, NewErrors = 0,
+            };
+        }
+
+        static void Verdicts(T t)
+        {
+            var none = NetworkCheck.Judge(new NetMeasurements());
+            t.Equal(CheckStatus.Problem, none[0].Status, "no network is a problem");
+
+            var ok = NetworkCheck.Judge(Healthy(true));
+            t.Equal(CheckStatus.Good, ok[0].Status, "healthy Wi-Fi: no trouble");
+            t.Check(ok.All(c => c.Status >= CheckStatus.Good), "healthy: nothing flagged");
+
+            var m = Healthy(true); m.Cloudflare = Dead(); m.Google = Dead(); m.Web = "fail";
+            var down = NetworkCheck.Judge(m);
+            t.Check(down[0].Status == CheckStatus.Problem && down[0].Summary.Contains("provider"), "router answers, internet does not: provider");
+
+            m = Healthy(true); m.Router = Dead(); m.Cloudflare = Dead(); m.Google = Dead(); m.Web = "fail";
+            t.Check(NetworkCheck.Judge(m)[0].Summary.Contains("cannot reach the router"), "router silent and nothing works: local");
+
+            m = Healthy(false); m.Router = Dead();
+            var silent = NetworkCheck.Judge(m);
+            t.Equal(CheckStatus.Good, silent[0].Status, "a router that ignores pings is not a fault when the internet works");
+            t.Equal(CheckStatus.Info, silent.First(c => c.Area == NetworkCheck.RouterArea).Status, "router check says it ignores pings");
+
+            m = Healthy(true); m.Router = new PingStats { Label = "Router", Sent = 40, Lost = 6 }; for (int i = 0; i < 34; i++) m.Router.Times.Add(4);
+            var lossy = NetworkCheck.Judge(m);
+            t.Equal(CheckStatus.Problem, lossy.First(c => c.Area == NetworkCheck.RouterArea).Status, "15% loss to the router on Wi-Fi is a problem");
+            t.Check(lossy[0].Summary.Contains("Wi-Fi"), "verdict names the Wi-Fi link");
+
+            m = Healthy(false); m.Cloudflare = Good(180); m.Google = Good(190);
+            var slow = NetworkCheck.Judge(m);
+            t.Check(slow[0].Summary.Contains("beyond the router"), "slow internet with a fast router points beyond it");
+
+            m = Healthy(false); m.Dns = new List<DnsResult> { new DnsResult { Server = "192.168.1.1", Error = "no answer" } };
+            var dns = NetworkCheck.Judge(m);
+            t.Equal(CheckStatus.Problem, dns.First(c => c.Area == NetworkCheck.DnsArea).Status, "no DNS answers while the internet works is a problem");
+            t.Check(dns[0].Summary.Contains("DNS"), "verdict names DNS");
+
+            m = Healthy(false); m.Path.SpeedBps = 100000000;
+            t.Equal(CheckStatus.Warning, NetworkCheck.Judge(m).First(c => c.Area == NetworkCheck.Connection).Status, "100 Mbps cable link is worth a look");
+
+            m = Healthy(true); m.Web = "portal"; m.WebError = "answered with HTTP 302";
+            t.Check(NetworkCheck.Judge(m)[0].Summary.Contains("sign-in page"), "captive portal named");
+
+            var weak = NetworkCheck.WifiCheck(new WifiInfo { Connected = true, Ssid = "Home", Quality = 30, Rssi = -82, Channel = 6, FrequencyMhz = 2437, SameChannel = 8, OtherBandAvailable = true }, null);
+            t.Equal(CheckStatus.Problem, weak.Status, "-82 dBm is a problem");
+            t.Check(weak.Advice.Any(a => a.Contains("5 GHz")), "5 GHz twin suggested");
+            t.Check(weak.Advice.Any(a => a.Contains("channel 1, 6 or 11")), "crowded channel advice");
+            t.Equal(CheckStatus.Skipped, NetworkCheck.WifiCheck(new WifiInfo { NeedsLocation = true }, null).Status, "location off: skipped with a hint");
+
+            var sample = NetworkCheck.Sample(DateTime.Now);
+            t.Check(sample.Checks.Count > 5 && sample.Count(CheckStatus.Problem) + sample.Count(CheckStatus.Warning) > 0, "sample report has findings");
+        }
+
+        static readonly DateTime T0 = new DateTime(2026, 11, 30, 20, 0, 0);
+
+        static NetSample S(int second, double internet, double router = 3, bool adapter = true, bool wifi = true, bool wifiConnected = true, int signal = -60, bool? dns = null, string bssid = "ap1")
+        {
+            return new NetSample
+            {
+                Time = T0.AddSeconds(second), AdapterUp = adapter, Wireless = wifi, WifiConnected = wifiConnected, Signal = signal, Bssid = bssid,
+                RouterTested = adapter, RouterMs = adapter ? router : double.NaN, InternetMs = internet, DnsOk = dns,
+            };
+        }
+
+        const double X = double.NaN;
+
+        static DropDetector Warm(out int second)
+        {
+            var d = new DropDetector();
+            for (second = 0; second < 60; second++) d.Feed(S(second, 20));
+            return d;
+        }
+
+        static void Detector(T t)
+        {
+            int s;
+            var d = Warm(out s);
+            for (int i = 0; i < 10; i++) d.Feed(S(s++, X));
+            t.Equal("drop", d.State, "ten seconds without answers is a drop");
+            for (int i = 0; i < 3; i++) d.Feed(S(s++, 20));
+            var drop = d.Finished.Single();
+            t.Equal(NetDrop.CauseProvider, drop.Cause, "router answered: provider");
+            t.Equal(10.0, drop.Seconds, "lasted ten seconds");
+            t.Equal(-60, drop.SignalBefore, "signal before kept");
+            t.Equal("online", d.State, "back online");
+
+            d = Warm(out s);
+            d.Feed(S(s++, X)); d.Feed(S(s++, X)); d.Feed(S(s++, 20)); d.Feed(S(s++, 20));
+            t.Equal(0, d.Finished.Count, "a two-second loss is not a drop");
+            d.Stop(T0.AddSeconds(s));
+            t.Check(d.FinishedMinutes.Sum(m => m.Blips) == 1, "it is counted as a blip");
+
+            d = Warm(out s);
+            for (int i = 0; i < 6; i++) d.Feed(S(s++, X, X, wifiConnected: false));
+            for (int i = 0; i < 2; i++) d.Feed(S(s++, 20, bssid: "ap2"));
+            t.Equal(NetDrop.CausePc, d.Finished.Single().Cause, "Wi-Fi disconnected: this PC");
+            t.Check(d.Finished.Single().Roamed, "came back on another access point");
+
+            d = Warm(out s);
+            for (int i = 0; i < 6; i++) d.Feed(S(s++, X, X, adapter: false, wifi: false));
+            for (int i = 0; i < 2; i++) d.Feed(S(s++, 20, wifi: false));
+            t.Equal(NetDrop.CausePc, d.Finished.Single().Cause, "adapter down: this PC");
+
+            d = Warm(out s);
+            for (int i = 0; i < 6; i++) d.Feed(S(s++, X, X));
+            for (int i = 0; i < 2; i++) d.Feed(S(s++, 20));
+            t.Equal(NetDrop.CauseWifiLink, d.Finished.Single().Cause, "Wi-Fi up, router silent: the Wi-Fi link");
+
+            d = new DropDetector();
+            for (s = 0; s < 60; s++) d.Feed(S(s, 20, wifi: false));
+            for (int i = 0; i < 6; i++) d.Feed(S(s++, X, X, wifi: false));
+            for (int i = 0; i < 2; i++) d.Feed(S(s++, 20, wifi: false));
+            t.Equal(NetDrop.CauseRouter, d.Finished.Single().Cause, "cable up, router silent: the router");
+
+            d = new DropDetector();
+            for (s = 0; s < 60; s++) d.Feed(S(s, 20, X));
+            for (int i = 0; i < 6; i++) d.Feed(S(s++, X, X));
+            for (int i = 0; i < 2; i++) d.Feed(S(s++, 20, X));
+            t.Equal(NetDrop.CauseBeyond, d.Finished.Single().Cause, "router never answers pings: router or provider");
+
+            d = Warm(out s);
+            d.Feed(S(s++, X)); d.Feed(S(s++, X));
+            s += 600;                                           // asleep for ten minutes
+            for (int i = 0; i < 10; i++) d.Feed(S(s++, X));    // reconnecting after waking
+            for (int i = 0; i < 3; i++) d.Feed(S(s++, 20));
+            t.Equal(0, d.Finished.Count, "sleep and the reconnect after it are not drops");
+
+            d = new DropDetector();
+            d.StartGrace(T0);
+            for (s = 0; s < 10; s++) d.Feed(S(s, X));
+            for (; s < 70; s++) d.Feed(S(s, 20));
+            t.Equal(0, d.Finished.Count, "no drop while the monitor starts");
+
+            d = Warm(out s);
+            for (int i = 0; i < 8; i++) d.Feed(S(s++, 400));
+            t.Equal("slow", d.State, "eight seconds at 400 ms is a slow spell");
+            for (int i = 0; i < 5; i++) d.Feed(S(s++, 20));
+            var spell = d.Finished.Single();
+            t.Equal(NetDrop.KindSlow, spell.Kind, "slow spell recorded");
+            t.Equal(NetDrop.CauseUpstreamSlow, spell.Cause, "fast router: slow beyond it");
+            t.Equal(400.0, spell.WorstMs, "worst time kept");
+
+            d = Warm(out s);
+            for (int i = 0; i < 8; i++) d.Feed(S(s++, 400, 300));
+            for (int i = 0; i < 5; i++) d.Feed(S(s++, 20));
+            t.Equal(NetDrop.CauseLocalSlow, d.Finished.Single().Cause, "slow router: local link");
+
+            d = Warm(out s);
+            d.Feed(S(s++, 20, dns: false)); d.Feed(S(s++, 20)); d.Feed(S(s++, 20, dns: false));
+            t.Equal("dns", d.State, "two failed DNS tests in a row");
+            d.Feed(S(s++, 20, dns: true));
+            t.Equal(NetDrop.KindDns, d.Finished.Single().Kind, "DNS failure recorded");
+
+            d = Warm(out s);
+            for (int i = 0; i < 5; i++) d.Feed(S(s++, X));
+            d.Stop(T0.AddSeconds(s));
+            t.Check(d.Finished.Single().Note.Contains("monitoring stopped"), "open drop closed when stopping");
+        }
+
+        static LogEvent E(string log, string provider, int id, DateTime time, int level = 4, string message = "", string reason = null)
+        {
+            var e = new LogEvent { Log = log, Provider = provider, Id = id, Time = time, Level = level, Message = message };
+            if (reason != null) e.Data["Reason"] = reason;
+            return e;
+        }
+
+        static void Events(T t)
+        {
+            DateTime now = T0, from = now.AddDays(-7);
+            var events = new List<LogEvent>();
+            for (int i = 0; i < 6; i++) events.Add(E(NetEvents.WlanLog, NetEvents.WlanProvider, 8003, now.AddHours(-i * 5 - 1), reason: "The network is disconnected because the access point disconnected the PC."));
+            events.Add(E(NetEvents.WlanLog, NetEvents.WlanProvider, 8003, now.AddHours(-50), reason: "The network is disconnected by the user."));
+            events.Add(E("System", EventKnowledge.KernelPower, 42, now.AddHours(-60).AddSeconds(30)));
+            events.Add(E(NetEvents.WlanLog, NetEvents.WlanProvider, 8003, now.AddHours(-60), reason: "The network is disconnected because the PC is going to sleep."));
+            events.Add(E("System", "e2fnexpress", 27, now.AddHours(-2), 3, "Intel(R) Ethernet Controller I225-V\r\n Network link is disconnected."));
+            events.Add(E("System", NetEvents.DnsClient, 1014, now.AddHours(-3), 3));
+            events.Add(E("System", NetEvents.Tcpip, 4199, now.AddHours(-4), 2, "The system detected an address conflict for IP address 192.168.1.20"));
+            var checks = NetEvents.Analyze(events.OrderBy(e => e.Time).ToList(), from, now, 7);
+            var wifi = checks.First(c => c.Name == "Wi-Fi disconnects");
+            t.Check(wifi.Summary.Contains("6 times"), "sleep and user disconnects left out (" + wifi.Summary + ")");
+            t.Equal(CheckStatus.Warning, wifi.Status, "six drops in a week is worth a look");
+            t.Check(wifi.Details.Any(x => x.Contains("access point disconnected")), "reason grouped");
+            t.Check(checks.Any(c => c.Name == "Cable link lost"), "cable link loss found");
+            t.Check(checks.Any(c => c.Name == "Address conflicts" && c.Status == CheckStatus.Warning), "IP conflict found");
+            t.Equal(CheckStatus.Info, checks.First(c => c.Name == "Name lookup timeouts").Status, "a single DNS timeout is only information");
+            t.Equal(CheckStatus.Good, NetEvents.Analyze(new List<LogEvent>(), from, now, 7).First(c => c.Name == "Name lookup timeouts").Status, "no events: good");
+        }
+
+        static void LogFiles(T t)
+        {
+            var now = DateTime.Now;
+            var parsed = NetMonitorLog.ParseTime(NetMonitorLog.Stamp(new DateTime(2026, 11, 30, 21, 15, 7, 250)));
+            t.Equal(new DateTime(2026, 11, 30, 21, 15, 7, 250), parsed, "time stamp round trip");
+
+            string old = Environment.GetEnvironmentVariable("TWEAKBENCH_DATA");
+            try
+            {
+                Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", Path.Combine(t.TempFolder(), "data"));
+                var drops = NetMonitorReport.SampleDrops(now);
+                NetMonitorLog.Append(NetMonitorLog.DropsFile, drops.Cast<object>());
+                File.AppendAllText(NetMonitorLog.DropsFile, "{\"Kind\":\"dro");   // a half-written line
+                var back = NetMonitorLog.ReadDrops(now.AddDays(-7));
+                t.Equal(drops.Count, back.Count, "drops read back");
+                t.Equal(drops[0].Start.ToString("o"), back[0].Start.ToString("o"), "start time kept");
+                t.Equal(NetDrop.CausePc, back[0].Cause, "cause kept");
+                t.Equal(1, NetMonitorLog.ReadDrops(now.AddHours(-4)).Count, "range filter");
+
+                var minute = new NetMinute { Time = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0), Samples = 60, InternetOk = 58, InternetAvg = 21.5 };
+                NetMonitorLog.Append(NetMonitorLog.MinutesFile(now), new object[] { minute });
+                t.Equal(1, NetMonitorLog.ReadMinutes(now.AddHours(-1)).Count, "minutes read back");
+
+                var report = NetMonitorReport.Build(back, NetMonitorLog.ReadMinutes(now.AddDays(-7)), now.AddDays(-7), now);
+                t.Equal(CheckStatus.Problem, report.Checks[0].Status, "three drops is a problem");
+                t.Check(report.Checks.Any(c => c.Name == "This PC's Wi-Fi disconnected" && c.Advice.Any(a => a.Contains("Power Management"))), "Wi-Fi drop advice");
+                t.Check(report.Checks.Any(c => c.Name == "Slow spells"), "slow spells reported");
+                t.Check(report.Text("test").Contains("down for 1 minute"), "report text lists the drop");
+                t.Equal(CheckStatus.Good, NetMonitorReport.Overview(new List<NetDrop>(), new List<NetMinute> { minute }, now.AddDays(-1), now).Status, "no drops: good");
+            }
+            finally { Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", old); }
+        }
+    }
+}

@@ -46,6 +46,7 @@ for you to install them, so it does not restart for them on its own; install onc
 | Windows features | Windows Sandbox, Hyper-V, WSL, .NET 3.5, SMB 1.0 and other optional features, enabled or disabled with DISM (no automatic restart) |
 | Repair & tools | System File Checker, DISM repair and clean-up, Windows Update reset, network reset, DNS flush, temporary files, restore point, File Explorer restart, and 27 classic Windows tools |
 | Event viewer | What Windows logged, in plain words: "What matters" (crashes, freezes, restarts that did not come back, hardware, graphics, disk and app problems, each explained with a likely cause and what to do), start-ups and shutdowns, and every event with filters |
+| Network health | Check my network: Wi-Fi signal and channel, router, internet and DNS tested separately, with where the trouble is and what to do, plus Windows' record of recent drops. Drop monitor: logs every drop in the background with its likely cause |
 | Diagnostics | Run diagnostic: graphics card (device status, NVIDIA sensors, driver resets and Xid errors), memory and processor load tests, drive health, battery wear, device problems and stability. Watch while you play: samples an NVIDIA card every second under load |
 | History | Every change with its previous values, undo per change or per batch, and saved profiles |
 
@@ -56,6 +57,30 @@ battery capacity and the last 30 days of logs, asks `nvidia-smi` for NVIDIA card
 and runs every processor thread at full load for 30 seconds checking each answer. **Watch while you play** samples an NVIDIA card
 every second while a game or benchmark runs, because a failing card usually only misbehaves under load. Nothing on the PC is changed.
 Drive wear and temperature need administrator rights. Command line: `"Tweak Bench.exe" --diagnose [--quick] [--watch SECONDS] [file]`.
+
+## Network health
+
+**Network health** (under Tools) has two parts. Nothing in Windows is changed by either.
+
+- **Check my network** (about 15 seconds) tests each step to the internet on its own: this PC's adapter (link speed, errors, VPN),
+  the Wi-Fi link (signal, band, channel, neighbours on the channel, a 5 GHz twin of a 2.4 GHz network), the router, the internet
+  (1.1.1.1 and 8.8.8.8: loss, typical and worst times, jitter), each DNS server (asked directly, past the Windows cache) and Windows'
+  connection test page (sign-in pages and filtering proxies). It then says where the trouble is: this PC or its Wi-Fi, the router,
+  the modem or internet provider, or DNS. It also reads the last 7 days of Windows' network events: Wi-Fi disconnects with
+  Windows' reason (not counting sleep, shutdown or your own disconnects), cable link loss, adapter resets, DNS timeouts, IP address
+  conflicts and failed DHCP. Since Windows 11 24H2, Windows shares Wi-Fi signal details only with apps allowed to use the location
+  (Settings > Privacy & security > Location > Let desktop apps access your location); Tweak Bench does not use the location.
+- **Drop monitor** runs `"Tweak Bench.exe" --net-monitor` in the background: no window, no administrator rights, one copy, started at
+  sign-in by a `Tweak Bench Network Monitor` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Every second it
+  pings the router, 1.1.1.1 and 8.8.8.8 and reads the adapter and Wi-Fi state; every 30 seconds it asks the DNS server. A drop
+  starts after 3 seconds without any internet answer and is put down to: **this PC** (the adapter or Wi-Fi disconnected), **the
+  Wi-Fi link** (still connected, router silent), **the router** (cable connected, router silent), **the modem or provider** (router
+  answers, internet does not), or **router or provider** when the router never answers pings. Slow spells and DNS failures are logged
+  too. Sleep and the reconnect after waking are not drops. **Show drop report** gives time online, drops by cause with advice and
+  every event with its time. Switch the monitor off and the sign-in value is removed and the monitor stops. Its files are in
+  `%LOCALAPPDATA%\Tweak Bench\logs\network` (`drops.jsonl`, one `minutes-<date>.jsonl` per day, `status.json`), on this PC only.
+
+Command line: `"Tweak Bench.exe" --network-check [file]` and `--network-report [--days N] [file]` (read-only).
 
 ## Event viewer
 
@@ -135,6 +160,9 @@ installed apps and Windows features are not repeated automatically.
 | `--version` | Prints the version |
 | `--changelog` | Prints the changelog |
 | `--audit [file]` | Read-only report of every tweak's state on this PC |
+| `--network-check [file]` | Network health check as text (read-only; exit code 2 when a problem was found) |
+| `--network-report [--days N] [file]` | What the drop monitor recorded, with likely causes |
+| `--net-monitor` | The background drop monitor itself (no window; started by the Network health switch and at sign-in) |
 | `--no-elevate` | Opens without asking for administrator rights |
 | `--render <folder> [--theme light\|dark]` | Development: renders every page from demo data to PNG files; never touches the PC |
 
@@ -154,4 +182,4 @@ installed apps and Windows features are not repeated automatically.
 
 Data: `%LOCALAPPDATA%\Tweak Bench\data` (transferred; `settings.json` also holds the notification option, spot and learned pop-up
 names) and `%LOCALAPPDATA%\Tweak Bench\logs` (this PC only; includes `notifications.log` and `notifications-status.json`
-from the helper).
+from the helper, and the drop monitor's `network` folder).

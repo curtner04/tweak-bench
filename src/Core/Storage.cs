@@ -126,6 +126,8 @@ namespace TweakBench.Core
         public NotificationSpot NotificationSpot;
         /// <summary>Pop-up window titles learned on this PC for other display languages ("New notification" is always known).</summary>
         public List<string> NotificationTitles = new List<string>();
+        /// <summary>Run the network drop monitor in the background ("Tweak Bench.exe --net-monitor", started at sign-in).</summary>
+        public bool NetworkMonitor;
 
         public static AppSettings Load() { return Load(Paths.SettingsFile); }
 
