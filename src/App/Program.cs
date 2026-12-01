@@ -71,6 +71,7 @@ namespace TweakBench.App
                 if (args.Length > 0 && args[0] == TweakBench.Tools.NetMonitorControl.Argument) return RunNetMonitor();
                 if (args.Length > 0 && args[0] == "--network-check") return RunNetworkCheck(args);
                 if (args.Length > 0 && args[0] == "--network-report") return RunNetworkReport(args);
+                if (args.Length > 0 && args[0] == "--network-mark") return RunNetworkMark(args);
                 if (args.Length > 0 && args[0] == "--render") return RunRender(args);
 
                 bool fromRestart = args.Length == 3 && args[0] == AppRestart.Argument;
@@ -308,7 +309,35 @@ namespace TweakBench.App
             if (days < 1) days = 1;
             DateTime now = DateTime.Now, from = now.AddDays(-days);
             var report = TweakBench.Tools.NetMonitorReport.Build(TweakBench.Tools.NetMonitorLog.ReadDrops(from), TweakBench.Tools.NetMonitorLog.ReadMinutes(from), from, now);
+            TweakBench.Tools.NetCompare.AddTo(report, TweakBench.Tools.NetCompare.FromLogs(now));
             WriteReport(report.Text("Tweak Bench " + Release.Version + " network drop report, last " + days + " day(s)"), file);
+            return 0;
+        }
+
+        /// <summary>--network-mark "what changed" [--at "2026-12-01 12:30"]: records a change for the before-and-after comparison. No text lists the marks.</summary>
+        static int RunNetworkMark(string[] args)
+        {
+            string text = null;
+            DateTime at = DateTime.Now;
+            for (int i = 1; i < args.Length; i++)
+            {
+                if (args[i] == "--at" && i + 1 < args.Length)
+                {
+                    if (!DateTime.TryParse(args[++i], System.Globalization.CultureInfo.CurrentCulture, System.Globalization.DateTimeStyles.AssumeLocal, out at)
+                        && !DateTime.TryParse(args[i], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out at))
+                    { WriteOut("Could not read the time \"" + args[i] + "\"."); return 1; }
+                    continue;
+                }
+                if (!args[i].StartsWith("--", StringComparison.Ordinal)) text = args[i];
+            }
+            if (text != null)
+            {
+                if (at > DateTime.Now.AddMinutes(1)) { WriteOut("The time is in the future."); return 1; }
+                var mark = TweakBench.Tools.NetMarks.Add(at, text);
+                WriteOut("Marked \"" + mark.Text + "\" at " + mark.Time.ToString("g", System.Globalization.CultureInfo.CurrentCulture) + ".");
+            }
+            var marks = TweakBench.Tools.NetMarks.Read();
+            WriteOut(marks.Count == 0 ? "No marks." : string.Join(Environment.NewLine, marks.Select(m => m.Time.ToString("g", System.Globalization.CultureInfo.CurrentCulture) + "  " + m.Text)));
             return 0;
         }
 

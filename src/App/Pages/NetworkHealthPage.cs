@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using TweakBench.Core;
 using TweakBench.Tools;
@@ -28,7 +29,8 @@ namespace TweakBench.App
         bool running;
         CancellationTokenSource cts;
 
-        Button checkButton, stopButton, copyButton, reportButton, folderButton, dnsButton;
+        Button checkButton, stopButton, copyButton, reportButton, folderButton, dnsButton, markButton;
+        readonly StackPanel markPanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
         CheckBox monitorBox;
         ComboBox rangeBox;
         Border pillHost;
@@ -90,7 +92,8 @@ namespace TweakBench.App
             rangeBox.SelectedIndex = 1;
             reportButton = Ui.IconButton("", "Show drop report", ShowMonitorReport, "Ghost", "What the monitor recorded, with likely causes and what to do");
             folderButton = Ui.IconButton("", "Open log folder", OpenFolder, "Ghost", "The monitor's log files (drops.jsonl, one minutes file per day)");
-            var card = Ui.Card(Ui.Stack(6, head, text, monitorBox, statusRow, Ui.Row(12, rangeBox, reportButton, folderButton)));
+            markButton = Ui.IconButton("\uE70F", "Mark a change…", ToggleMarks, "Ghost", "Note something you changed (a new router, a setting, a cable) so the drop report compares before and after");
+            var card = Ui.Card(Ui.Stack(6, head, text, monitorBox, statusRow, Ui.Row(12, rangeBox, reportButton, markButton, folderButton), markPanel));
             card.Margin = new Thickness(0, 0, 0, 14);
             root.Children.Add(card);
 
@@ -117,6 +120,7 @@ namespace TweakBench.App
             checkButton.IsEnabled = !running && !Ctx.IsDemo;
             monitorBox.IsEnabled = !syncing && !Ctx.IsDemo;
             reportButton.IsEnabled = !running;
+            markButton.IsEnabled = !Ctx.IsDemo;
             rangeBox.IsEnabled = !running;
             stopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
             copyButton.IsEnabled = report != null && !running;
@@ -251,24 +255,28 @@ namespace TweakBench.App
             if (Ctx.IsDemo)
             {
                 var demoDrops = NetMonitorReport.SampleDrops(now);
-                ShowReport(NetMonitorReport.Build(demoDrops, new List<NetMinute>(), from, now), demoDrops, DemoMinutes(now), from, now);
+                var demoMinutes = DemoMinutes(now);
+                ShowReport(DemoReport(demoDrops, demoMinutes, from, now), demoDrops, demoMinutes, from, now, DemoMarks(now));
                 return;
             }
             DiagReport result = null;
             List<NetDrop> drops = null;
             List<NetMinute> minutes = null;
+            List<NetMark> marks = null;
             Task.Run(() =>
             {
                 try
                 {
                     drops = NetMonitorLog.ReadDrops(from);
                     minutes = NetMonitorLog.ReadMinutes(from);
+                    marks = NetMarks.Read();
                     result = NetMonitorReport.Build(drops, minutes, from, now);
+                    NetCompare.AddTo(result, NetCompare.FromLogs(now));
                 }
                 catch (Exception ex) { Ctx.SetStatus("The drop report could not be read: " + ex.Message, true); return; }
                 Ctx.OnUi(() =>
                 {
-                    ShowCharts(drops, minutes, from, now);
+                    ShowCharts(drops, minutes, from, now, marks);
                     report = result;
                     reportTitle = "drop report (" + rangeBox.Text.ToLowerInvariant() + ")";
                     progressText.Text = "Drop report for the " + rangeBox.Text.ToLowerInvariant() + ".";
@@ -279,29 +287,56 @@ namespace TweakBench.App
         }
 
         /// <summary>Shows a drop report with its activity charts (also used by the screenshot renderer with sample data).</summary>
-        public void ShowReport(DiagReport r, List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to)
+        public void ShowReport(DiagReport r, List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to, List<NetMark> marks = null)
         {
-            ShowCharts(drops, minutes, from, to);
+            ShowCharts(drops, minutes, from, to, marks);
             report = r;
             reportTitle = "drop report";
             if (copyButton != null) { UpdateButtons(); Render(); }
         }
 
-        static List<NetMinute> DemoMinutes(DateTime now)
+        public static List<NetMinute> DemoMinutes(DateTime now)
         {
-            return ChartData.MinutesFromSamples(NetActivity.SampleHistory(now.AddHours(-1), "Jancy", now));
+            var minutes = ChartData.MinutesFromSamples(NetActivity.SampleHistory(now.AddHours(-1), "Jancy", now));
+            // Blips: frequent before the change marked half an hour ago, rare after it.
+            var rnd = new Random(3);
+            foreach (var m in minutes)
+            {
+                bool before = m.Time < now.AddMinutes(-30);
+                m.Blips = rnd.Next(100) < (before ? 35 : 4) ? 1 + rnd.Next(before ? 3 : 1) : 0;
+                m.BlipSeconds = m.Blips * 2;
+                m.InternetOk = m.Samples - m.BlipSeconds;
+            }
+            return minutes;
         }
 
-        void ShowCharts(List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to)
+        public static List<NetMark> DemoMarks(DateTime now) { return new List<NetMark> { new NetMark { Time = now.AddMinutes(-30), Text = "Turned on IP passthrough" } }; }
+
+        /// <summary>The demo's drop report, with a before-and-after comparison as it reads after a day.</summary>
+        public static DiagReport DemoReport(List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to)
+        {
+            var r = NetMonitorReport.Build(drops, minutes, from, to);
+            var mark = DemoMarks(to)[0];
+            NetCompare.AddTo(r, new List<DiagCheck>
+            {
+                NetCompare.Judge(mark,
+                    new NetPeriod { MonitoredSeconds = 26 * 3600, Drops = 40, DownSeconds = 540, Blips = 310, TypicalMs = 24 },
+                    new NetPeriod { MonitoredSeconds = 22 * 3600, Drops = 1, DownSeconds = 6, Blips = 14, TypicalMs = 21 }),
+            });
+            return r;
+        }
+
+        void ShowCharts(List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to, List<NetMark> marks)
         {
             chartHost.Children.Clear();
-            bool any = minutes.Any(m => m.RxBytes > 0 || m.NewConns > 0);
+            marks = marks ?? new List<NetMark>();
+            bool any = minutes.Count > 0;
             var withActivity = drops.Where(d => d.Kind == NetDrop.KindDrop && d.Activity != null && d.Activity.Timeline.Count > 0).OrderByDescending(d => d.Start).Take(5).ToList();
             if (!any && withActivity.Count == 0) return;
 
             var panel = new StackPanel();
             panel.Children.Add(Ui.Heading("Network activity", "H2"));
-            var blurb = Ui.Para("What this PC sent and received, and which apps opened new connections, with drops marked in red. Hover for the numbers. Windows only tells apps without administrator rights how many connections each app has, not how much data each one moves, so speed is for the whole PC.", "Muted", 12);
+            var blurb = Ui.Para("What this PC sent and received, short blips, and which apps opened new connections, with drops marked in red and your marked changes as dashed lines. Hover for the numbers. Windows only tells apps without administrator rights how many connections each app has, not how much data each one moves, so speed is for the whole PC.", "Muted", 12);
             blurb.Margin = new Thickness(0, 3, 0, 10);
             panel.Children.Add(blurb);
             // One colour per app across the whole card: the busiest apps over the overview and every close-up.
@@ -314,7 +349,7 @@ namespace TweakBench.App
             }
             var closeUps = withActivity.ToDictionary(d => d, d => ChartData.FromSamples(d.Activity.Timeline));
             var palette = ChartData.TopApps((overview ?? new List<ChartBucket>()).Concat(closeUps.Values.SelectMany(b => b)).ToList(), 5);
-            if (overview != null) panel.Children.Add(new ActivityChart(overview, drops, false, palette).Root);
+            if (overview != null) panel.Children.Add(new ActivityChart(overview, drops, false, palette, marks, true).Root);
             if (withActivity.Count > 0)
             {
                 var head = Ui.Text("Just before each drop", "Text", true, 13);
@@ -339,6 +374,84 @@ namespace TweakBench.App
             var card = Ui.Card(panel);
             card.Margin = new Thickness(0, 0, 0, 14);
             chartHost.Children.Add(card);
+        }
+
+        // ------------------------------------------------------------------ marked changes
+
+        void ToggleMarks()
+        {
+            if (markPanel.Visibility == Visibility.Visible) { markPanel.Visibility = Visibility.Collapsed; return; }
+            markPanel.Visibility = Visibility.Visible;
+            BuildMarks();
+        }
+
+        void BuildMarks()
+        {
+            markPanel.Children.Clear();
+            var intro = Ui.Para("Changed something, like a new router, a router setting, a cable or a driver? Note it here, and the drop report compares drops and blips before and after it. Set the time to when you made the change.", "Muted", 12);
+            intro.Margin = new Thickness(0, 4, 0, 6);
+            markPanel.Children.Add(intro);
+            Border whatFrame, whenFrame;
+            var what = Input("", 280, out whatFrame);
+            what.ToolTip = "What changed, for example \"Turned on IP passthrough\"";
+            var when = Input(DateTime.Now.ToString("g", CultureInfo.CurrentCulture), 170, out whenFrame);
+            when.ToolTip = "When you made the change (date and time)";
+            Action save = () =>
+            {
+                DateTime at;
+                if (what.Text.Trim().Length == 0) { Ctx.SetStatus("Type what changed first.", true); return; }
+                if (!DateTime.TryParse(when.Text, CultureInfo.CurrentCulture, DateTimeStyles.AssumeLocal, out at)) { Ctx.SetStatus("The time could not be read. Use the same form as the one shown.", true); return; }
+                if (at > DateTime.Now.AddMinutes(1)) { Ctx.SetStatus("The time is in the future.", true); return; }
+                try { NetMarks.Add(at, what.Text); }
+                catch (Exception ex) { Ctx.SetStatus("The change could not be saved: " + ex.Message, true); return; }
+                Ctx.SetStatus("Marked. The drop report now compares before and after it.", false);
+                BuildMarks();
+            };
+            what.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) save(); };
+            var saveButton = Ui.Button("Save", save, "Primary");
+            saveButton.VerticalAlignment = VerticalAlignment.Bottom;
+            markPanel.Children.Add(Ui.Row(8, Labelled("What changed", whatFrame), Labelled("When", whenFrame), saveButton));
+
+            var marks = NetMarks.Read();
+            if (marks.Count > 0)
+            {
+                var cap = Ui.Text("Marked changes", "Text", true, 12);
+                cap.Margin = new Thickness(0, 10, 0, 2);
+                markPanel.Children.Add(cap);
+                foreach (var m in marks.OrderByDescending(x => x.Time).Take(10))
+                {
+                    var mark = m;
+                    var line = Ui.Text(m.Time.ToString("g", CultureInfo.CurrentCulture) + "  " + m.Text, "Text", false, 12);
+                    line.VerticalAlignment = VerticalAlignment.Center;
+                    var remove = Ui.Button("Remove", () =>
+                    {
+                        try { NetMarks.Remove(mark); } catch (Exception ex) { Ctx.SetStatus("Could not remove it: " + ex.Message, true); return; }
+                        BuildMarks();
+                    }, "Link", "Remove this mark (the monitor's records stay)");
+                    markPanel.Children.Add(Ui.Row(10, line, remove));
+                }
+            }
+        }
+
+        static FrameworkElement Labelled(string label, FrameworkElement control)
+        {
+            var t = Ui.Text(label, "Muted", false, 11);
+            t.Margin = new Thickness(2, 0, 0, 2);
+            var p = new StackPanel();
+            p.Children.Add(t);
+            p.Children.Add(control);
+            return p;
+        }
+
+        static TextBox Input(string text, double width, out Border frame)
+        {
+            var box = new TextBox { Text = text, Width = width, Height = 30, BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent, Padding = new Thickness(8, 0, 8, 0), VerticalContentAlignment = VerticalAlignment.Center };
+            box.SetResourceReference(Control.ForegroundProperty, "Text");
+            box.SetResourceReference(TextBoxBase.CaretBrushProperty, "Text");
+            frame = new Border { Child = box, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1) };
+            Ui.Ref(frame, Border.BackgroundProperty, "Input");
+            Ui.Ref(frame, Border.BorderBrushProperty, "Border");
+            return box;
         }
 
         void OpenFolder()

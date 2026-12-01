@@ -100,6 +100,17 @@ namespace TweakBench.Tools
     }
 
     /// <summary>One DNS query to one server.</summary>
+    /// <summary>One router on the way to the internet (a tracert line).</summary>
+    public sealed class NetHop
+    {
+        public int Ttl;
+        /// <summary>null = it did not answer.</summary>
+        public IPAddress Address;
+        public bool Reached;
+        public List<double> Times = new List<double>();
+        public double Median { get { return Times.Count == 0 ? double.NaN : NetProbe.Percentile(Times, 50); } }
+    }
+
     public sealed class DnsResult
     {
         public string Server = "";
@@ -271,6 +282,55 @@ namespace TweakBench.Tools
                 return r != null && r.Status == IPStatus.Success ? Math.Max(r.RoundtripTime, 0.5) : double.NaN;
             }
             catch (Exception) { return double.NaN; }
+        }
+
+        /// <summary>
+        /// The first <paramref name="maxHops"/> routers on the way to <paramref name="target"/> (like tracert), each asked <paramref name="tries"/> times.
+        /// A hop that never answers is listed with no address. Stops early at the target.
+        /// </summary>
+        public static List<NetHop> TraceHops(IPAddress target, int maxHops, int tries, CancellationToken ct)
+        {
+            var hops = new List<NetHop>();
+            using (var ping = new Ping())
+            {
+                for (int ttl = 1; ttl <= maxHops && !ct.IsCancellationRequested; ttl++)
+                {
+                    var hop = new NetHop { Ttl = ttl };
+                    for (int i = 0; i < tries; i++)
+                    {
+                        try
+                        {
+                            var clock = Stopwatch.StartNew();
+                            var r = ping.Send(target, 1000, new byte[32], new PingOptions(ttl, true));
+                            double ms = clock.Elapsed.TotalMilliseconds;
+                            if (r == null || (r.Status != IPStatus.TtlExpired && r.Status != IPStatus.Success) || r.Address == null) continue;
+                            hop.Address = r.Address;
+                            hop.Reached = r.Status == IPStatus.Success;
+                            hop.Times.Add(r.Status == IPStatus.Success && r.RoundtripTime > 0 ? r.RoundtripTime : Math.Max(0.5, ms));
+                        }
+                        catch (Exception) { }
+                    }
+                    hops.Add(hop);
+                    if (hop.Reached) break;
+                }
+            }
+            return hops;
+        }
+
+        /// <summary>Home and office address ranges (10/8, 172.16/12, 192.168/16): a router with one of these is inside someone's own network.</summary>
+        public static bool IsPrivate(IPAddress a)
+        {
+            if (a == null || a.AddressFamily != AddressFamily.InterNetwork) return false;
+            byte[] b = a.GetAddressBytes();
+            return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+        }
+
+        /// <summary>The carrier-grade NAT range (100.64/10): the provider shares one public address among many customers.</summary>
+        public static bool IsCarrierNat(IPAddress a)
+        {
+            if (a == null || a.AddressFamily != AddressFamily.InterNetwork) return false;
+            byte[] b = a.GetAddressBytes();
+            return b[0] == 100 && b[1] >= 64 && b[1] <= 127;
         }
 
         /// <summary>Pings <paramref name="target"/> <paramref name="count"/> times, one every <paramref name="intervalMs"/>.</summary>

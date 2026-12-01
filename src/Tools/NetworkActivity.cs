@@ -380,6 +380,8 @@ namespace TweakBench.Tools
         public DateTime Start, End;
         public double RxBps, TxBps;
         public int New;
+        /// <summary>Short blips (1-2 second losses) in the bar; only from monitor minutes.</summary>
+        public int Blips;
         public Dictionary<string, int> NewByApp = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         /// <summary>False where the monitor was not running (no data): drawn as a gap.</summary>
         public bool HasData;
@@ -406,6 +408,7 @@ namespace TweakBench.Tools
                 b.RxBps += m.RxBytes / 60.0 / per;
                 b.TxBps += m.TxBytes / 60.0 / per;
                 b.New += m.NewConns;
+                b.Blips += m.Blips;
                 foreach (var a in m.Apps ?? new List<AppActivity>()) Add(b, a.Name, a.New);
             }
             return list;

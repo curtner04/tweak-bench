@@ -19,6 +19,125 @@ namespace TweakBench.Tests
             LogFiles(t);
             Activity(t);
             MonitorNames(t);
+            DoubleNat(t);
+            Blips(t);
+            BeforeAfter(t);
+        }
+
+        static NetHop Hop(int ttl, string address, params double[] times)
+        {
+            var h = new NetHop { Ttl = ttl, Address = address == null ? null : IPAddress.Parse(address) };
+            h.Times.AddRange(times);
+            return h;
+        }
+
+        static void DoubleNat(T t)
+        {
+            var path = new NetPath { Name = "Ethernet", Wireless = false, Gateway = IPAddress.Parse("192.168.1.1") };
+            var m = new NetMeasurements { Path = path, Hops = new List<NetHop> { Hop(1, "192.168.1.1", 0.5, 0.6), Hop(2, "192.168.1.254", 0.9, 1), Hop(3, "203.0.113.1", 4, 5) } };
+            var c = NetworkCheck.NatCheck(m);
+            t.Equal(CheckStatus.Warning, c.Status, "two home routers: double NAT");
+            t.Check(c.Summary.StartsWith("Double NAT"), "192.168 second hop is certain: " + c.Summary);
+            t.Check(c.Advice.Any(a => a.Contains("bridge mode")), "bridge mode advice");
+
+            m.Hops = new List<NetHop> { Hop(1, "192.168.1.1", 0.5), Hop(2, "203.0.113.1", 3, 4) };
+            t.Equal(CheckStatus.Good, NetworkCheck.NatCheck(m).Status, "one router, then the provider");
+
+            m.Hops = new List<NetHop> { Hop(1, "192.168.1.1", 0.5), Hop(2, "10.20.0.1", 9, 10), Hop(3, "203.0.113.1", 11) };
+            t.Equal(CheckStatus.Good, NetworkCheck.NatCheck(m).Status, "a far private hop is the provider's network");
+
+            m.Hops = new List<NetHop> { Hop(1, "10.0.0.1", 0.5), Hop(2, "10.0.0.138", 1) };
+            var maybe = NetworkCheck.NatCheck(m);
+            t.Check(maybe.Status == CheckStatus.Warning && maybe.Summary.StartsWith("Probably"), "a near 10.x hop is probably double NAT");
+
+            m.Hops = new List<NetHop> { Hop(1, "192.168.1.1", 0.5), Hop(2, "100.72.0.1", 6), Hop(3, "203.0.113.1", 9) };
+            t.Equal(CheckStatus.Info, NetworkCheck.NatCheck(m).Status, "carrier-grade NAT noted");
+
+            m.Hops = new List<NetHop> { Hop(1, "203.0.113.7", 1), Hop(2, "203.0.113.1", 3) };
+            t.Equal(CheckStatus.Good, NetworkCheck.NatCheck(m).Status, "public first hop: no NAT at home");
+
+            m.Hops = new List<NetHop> { Hop(1, null), Hop(2, null) };
+            t.Equal(CheckStatus.Skipped, NetworkCheck.NatCheck(m).Status, "nothing answered");
+            m.Hops = null;
+            t.Check(NetworkCheck.NatCheck(m) == null, "not traced: no check");
+            t.Check(NetProbe.IsPrivate(IPAddress.Parse("172.31.0.1")) && !NetProbe.IsPrivate(IPAddress.Parse("172.32.0.1")), "172.16/12 edges");
+            t.Check(NetProbe.IsCarrierNat(IPAddress.Parse("100.127.255.1")) && !NetProbe.IsCarrierNat(IPAddress.Parse("100.128.0.1")), "100.64/10 edges");
+        }
+
+        static void Blips(T t)
+        {
+            int s;
+            var d = Warm(out s);
+            d.Feed(S(s++, X)); d.Feed(S(s++, X)); d.Feed(S(s++, 20));         // router answered: beyond it
+            d.Feed(S(s++, X, X)); d.Feed(S(s++, 20));                          // router missed too: local
+            d.Stop(T0.AddSeconds(s));
+            t.Equal(2, d.FinishedMinutes.Sum(m => m.Blips), "two blips");
+            t.Equal(3, d.FinishedMinutes.Sum(m => m.BlipSeconds), "three seconds lost");
+            t.Equal(1, d.FinishedMinutes.Sum(m => m.BlipsLocal), "one where the router missed too");
+
+            var minutes = new List<NetMinute>();
+            for (int i = 0; i < 120; i++) minutes.Add(new NetMinute { Time = T0.AddMinutes(i), Samples = 60, InternetOk = 59, Blips = i % 6 == 0 ? 1 : 0, BlipSeconds = i % 6 == 0 ? 1 : 0 });
+            var c = NetMonitorReport.BlipCheck(minutes);
+            t.Equal(CheckStatus.Warning, c.Status, "10 an hour is a warning");
+            t.Check(c.Advice.Any(a => a.Contains("beyond it")), "router kept answering: beyond the router");
+            t.Check(NetMonitorReport.BlipCheck(minutes.Take(5).ToList()) == null, "too little monitoring");
+            foreach (var m in minutes) m.Blips = 0;
+            t.Equal(CheckStatus.Good, NetMonitorReport.BlipCheck(minutes).Status, "no blips is good");
+            t.Check(NetMonitorReport.Build(new List<NetDrop>(), minutes, T0, T0.AddHours(2)).Checks.Any(x => x.Name == "Short blips"), "in the drop report");
+
+            var buckets = ChartData.FromMinutes(new List<NetMinute> { new NetMinute { Time = T0, Samples = 60, Blips = 2 }, new NetMinute { Time = T0.AddMinutes(1), Samples = 60, Blips = 1 } }, T0, T0.AddMinutes(2), 1);
+            t.Equal(3, buckets[0].Blips, "blips add up in a chart bar");
+        }
+
+        static void BeforeAfter(T t)
+        {
+            var mark = new NetMark { Time = T0.AddDays(1), Text = "Turned on passthrough" };
+            var minutes = new List<NetMinute>();
+            for (int i = 0; i < 48 * 60; i++) minutes.Add(new NetMinute { Time = T0.AddMinutes(i), Samples = 60, InternetOk = 60, InternetAvg = 20, Blips = i < 24 * 60 && i % 10 == 0 ? 1 : 0 });
+            var drops = new List<NetDrop>();
+            for (int i = 0; i < 20; i++) drops.Add(new NetDrop { Kind = NetDrop.KindDrop, Start = T0.AddHours(i + 0.5), End = T0.AddHours(i + 0.5).AddSeconds(10), Seconds = 10, Cause = NetDrop.CauseProvider });
+            var c = NetCompare.Compare(mark, new List<NetMark> { mark }, drops, minutes, T0.AddDays(2));
+            t.Equal(CheckStatus.Good, c.Status, "fewer drops and blips after: better (" + c.Summary + ")");
+            t.Check(c.Summary.Contains("ewer drops") && c.Summary.Contains("ewer blips"), "names what improved");
+            t.Check(c.Details[0].StartsWith("Before: 24 hours"), "before is the same length: " + c.Details[0]);
+
+            var early = NetCompare.Compare(mark, new List<NetMark> { mark }, drops, minutes, T0.AddDays(1).AddMinutes(20));
+            t.Equal(CheckStatus.Info, early.Status, "20 minutes after: too early");
+            t.Check(early.Summary.StartsWith("Too early"), "says so");
+
+            foreach (var m in minutes) m.Blips = 0;
+            drops.Add(new NetDrop { Kind = NetDrop.KindDrop, Start = T0.AddHours(30), End = T0.AddHours(30).AddSeconds(5), Seconds = 5 });
+            for (int i = 0; i < 60; i++) drops.Add(new NetDrop { Kind = NetDrop.KindDrop, Start = T0.AddHours(26).AddMinutes(i * 20), End = T0.AddHours(26).AddMinutes(i * 20).AddSeconds(5), Seconds = 5 });
+            t.Equal(CheckStatus.Warning, NetCompare.Compare(mark, new List<NetMark> { mark }, drops, minutes, T0.AddDays(2)).Status, "more drops after: worse");
+
+            var second = new NetMark { Time = T0.AddDays(1).AddHours(12), Text = "New cable" };
+            var both = new List<NetMark> { mark, second };
+            var first = NetCompare.Compare(mark, both, new List<NetDrop>(), minutes, T0.AddDays(2));
+            t.Check(first.Details[1].StartsWith("After: 12 hours"), "after stops at the next mark: " + first.Details[1]);
+            var later = NetCompare.Compare(second, both, new List<NetDrop>(), minutes, T0.AddDays(2));
+            t.Check(later.Details[0].StartsWith("Before: 12 hours"), "before starts at the previous mark: " + later.Details[0]);
+            t.Equal(2, NetCompare.Recent(both, new List<NetDrop>(), minutes, T0.AddDays(2)).Count, "recent marks compared");
+
+            string old = Environment.GetEnvironmentVariable("TWEAKBENCH_DATA");
+            try
+            {
+                Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", Path.Combine(t.TempFolder(), "marks"));
+                t.Equal(0, NetMarks.Read().Count, "no marks yet");
+                var a = NetMarks.Add(DateTime.Now.AddHours(-2), "  New router  ");
+                NetMarks.Add(DateTime.Now.AddHours(-5), new string('x', 200));
+                var back = NetMarks.Read();
+                t.Equal(2, back.Count, "two marks");
+                t.Equal("New router", back[1].Text, "trimmed, oldest first");
+                t.Equal(80, back[0].Text.Length, "long text cut");
+                NetMarks.Remove(a);
+                t.Equal(1, NetMarks.Read().Count, "removed");
+                var r = new DiagReport();
+                r.Checks.Add(new DiagCheck("A", "Overview"));
+                r.Checks.Add(new DiagCheck("A", "Next"));
+                NetCompare.AddTo(r, new List<DiagCheck> { new DiagCheck(NetCompare.Area, "x") });
+                t.Equal(NetCompare.Area, r.Checks[1].Area, "comparison right after the overview");
+            }
+            finally { Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", old); }
         }
 
         static void MonitorNames(T t)

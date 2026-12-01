@@ -1,5 +1,11 @@
 # Tweak Bench changelog
 
+## 1.6.0 - 2026-12-01
+
+- Network health: **Double NAT check**. Check my network now traces the first routers on the way to the internet and warns when two routers in your home both translate addresses (typically the provider's modem-router plus your own). That doubles the connection tables that can overflow when many connections open at once, and breaks port forwarding and UPnP. It explains the fix (bridge mode or IP passthrough on the provider's gateway, or access point mode on your own router). Carrier-grade NAT at the provider is noted too.
+- **Short blips**: the drop monitor already noticed 1 or 2 second losses that are too short to count as drops. The drop report now counts them per hour and per day, says whether the router missed too (this PC or Wi-Fi) or kept answering (modem or provider), and the activity chart has a blips lane. The overview also gives the share of the monitor's tests the internet answered.
+- **Before and after**: **Mark a change…** on the monitor card notes something you changed, with the time you changed it. The drop report compares drops a day, blips an hour, online time and typical answer time before and after each of your three latest marks, and the chart shows marks as dashed lines. Also `--network-mark "what changed" [--at "<date time>"]`.
+
 ## 1.5.0 - 2026-12-01
 
 - Network health: the drop monitor now also records **network activity**. Every 5 seconds it counts each app's connections (TCP connections and UDP sockets, which browsers use for HTTP/3) and the new connections each app made, plus the PC's download and upload speed. Per-app connection counts need no administrator rights. Per-app data amounts would need an administrator-only Windows trace, so speed is for the whole PC.

@@ -318,8 +318,22 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
   Spike = new >= 150 and >= 4x usual, or rate >= 1 MB/s and >= 4x usual (with under 2 minutes of history: new >= 300).
   `ActivityChart` (App) draws download speed and new connections per app as two charts on one time axis, with drop bands and a hover
   tooltip. Theme brushes `Series1-5` and `SeriesOther` use the validated categorical order.
+- **Double NAT** (`NetworkCheck.NatCheck`, pure): the check traces the first 5 hops to 1.1.1.1 (`NetProbe.TraceHops`, ping with TTL
+  1..5, 3 tries each). Two or more leading private hops (10/8, 172.16/12, 192.168/16) that answer like a device in the home (within
+  max(6 ms, hop 1 + 4 ms) on cable, max(15, hop 1 + 10) on Wi-Fi; a 10/172 hop must also be within hop 1 + 2 ms) = double NAT
+  (Warning; "probably" unless the extra hops are 192.168). A 100.64/10 hop = carrier-grade NAT (Info). A far private hop is the
+  provider's network (Good). The demo hops show double NAT.
+- **Blips**: `DropDetector` counts 1-2 s internet losses per minute (`Blips`), the seconds lost (`BlipSeconds`) and blips in which the
+  router missed too (`BlipsLocal`, so local vs beyond). `NetMonitorReport.BlipCheck` rates them per monitored hour (>= 4 Warning,
+  >= 20 Problem, needs 10 minutes), per day and by hour, and the overview gives the share of tests answered. The overview chart has
+  a blips lane (status colour `Warn`).
+- **Before and after** (`NetworkChanges.cs`): `marks.jsonl` holds the user's changes (time, text up to 80 characters), added on the
+  page (Mark a change…) or with `--network-mark`. `NetCompare.Compare` (pure) measures the stretch after a mark (to the next mark or
+  now) against one as long before it (at least a day, stopping at the previous mark), per monitored hour: drops a day, blips an hour,
+  online %, typical internet time. Under an hour of monitoring on either side = too early; a third fewer = better, half again more
+  = worse. The 3 newest marks are compared in the drop report right after the overview, and drawn as dashed lines on the chart.
 - **Page**: toolbar (Check my network, Stop, Copy report, Choose DNS… = Network page), the monitor card (switch, live status from
-  `status.json` every 2 s, report range, Show drop report, Open log folder) and results drawn by `DiagnosticsPage.RenderChecks`.
+  `status.json` every 2 s, report range, Show drop report, Mark a change…, Open log folder) and results drawn by `DiagnosticsPage.RenderChecks`.
 
 ## Notification pop-up position (src\Notify, helper)
 
