@@ -307,6 +307,17 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
   wifi-link (Wi-Fi) or router (cable); router never answered since the adapter came up = beyond-router. Files: `drops.jsonl` (one JSON
   per event, ISO times with offset), `minutes-<date>.jsonl` (samples, answers, blips, averages, signal), `status.json` (every 3 s).
   The installer must stop the monitor before replacing `Tweak Bench.exe` (signal the quit event, or end `Tweak Bench.exe --net-monitor`).
+- **Activity** (`NetworkActivity.cs`): every 5 s `ActivityTracker` reads `GetExtendedTcpTable` (TCP_TABLE_OWNER_PID_ALL, IPv4 and
+  IPv6; LISTEN and loopback left out) and `GetExtendedUdpTable` (UDP_TABLE_OWNER_PID) by owning process, which needs no administrator
+  rights, and the adapter's byte counters. A connection is new when its key (pid, local, remote) was not in the previous read. Apps
+  are process names (`NetActivity.FriendlyName`), so a browser's helper processes add up. Per-process bytes need the kernel network
+  ETW provider (administrator), so traffic is the adapter total. The monitor keeps 65 minutes of samples in memory. Each finished
+  minute gets `RxBytes/TxBytes/PeakRxBps/NewConns/OpenMax/Apps`, and each finished drop or slow spell gets a `DropActivity`
+  (`NetActivity.Before`, pure): new connections in the 2 minutes before against the median 2-minute count over the hour before,
+  download and upload in the 30 s before against the hour's median, the top apps, and a timeline from 3 minutes before to the end.
+  Spike = new >= 150 and >= 4x usual, or rate >= 1 MB/s and >= 4x usual (with under 2 minutes of history: new >= 300).
+  `ActivityChart` (App) draws download speed and new connections per app as two charts on one time axis, with drop bands and a hover
+  tooltip. Theme brushes `Series1-5` and `SeriesOther` use the validated categorical order.
 - **Page**: toolbar (Check my network, Stop, Copy report, Choose DNS… = Network page), the monitor card (switch, live status from
   `status.json` every 2 s, report range, Show drop report, Open log folder) and results drawn by `DiagnosticsPage.RenderChecks`.
 

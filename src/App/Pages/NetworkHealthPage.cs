@@ -1,6 +1,9 @@
 using System;
+using System.Globalization;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -33,6 +36,7 @@ namespace TweakBench.App
         ProgressBar bar;
         TextBlock progressText;
         readonly StackPanel results = new StackPanel();
+        readonly StackPanel chartHost = new StackPanel();
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         bool syncing, refreshing;
 
@@ -95,6 +99,7 @@ namespace TweakBench.App
             progressText.Margin = new Thickness(0, 0, 0, 10);
             root.Children.Add(bar);
             root.Children.Add(progressText);
+            root.Children.Add(chartHost);
             root.Children.Add(results);
 
             timer.Tick += (s, e) => { if (root.IsVisible) RefreshMonitor(); };
@@ -139,6 +144,7 @@ namespace TweakBench.App
             Ctx.RunInBackground("Checking the network", () => { result = NetworkCheck.Run(7, progress, ct); }, () =>
             {
                 running = false;
+                chartHost.Children.Clear();
                 report = result;
                 reportTitle = "network check";
                 progressText.Text = (result.Cancelled ? "Stopped early. " : "") + "Finished " + result.Started.ToString("t") + ", took " + EventAnalyzer.Duration(result.Took) + ".";
@@ -244,19 +250,25 @@ namespace TweakBench.App
             DateTime now = DateTime.Now, from = now.AddDays(-days);
             if (Ctx.IsDemo)
             {
-                report = NetMonitorReport.Build(NetMonitorReport.SampleDrops(now), new System.Collections.Generic.List<NetMinute>(), from, now);
-                reportTitle = "drop report";
-                UpdateButtons();
-                Render();
+                var demoDrops = NetMonitorReport.SampleDrops(now);
+                ShowReport(NetMonitorReport.Build(demoDrops, new List<NetMinute>(), from, now), demoDrops, DemoMinutes(now), from, now);
                 return;
             }
             DiagReport result = null;
+            List<NetDrop> drops = null;
+            List<NetMinute> minutes = null;
             Task.Run(() =>
             {
-                try { result = NetMonitorReport.Build(NetMonitorLog.ReadDrops(from), NetMonitorLog.ReadMinutes(from), from, now); }
+                try
+                {
+                    drops = NetMonitorLog.ReadDrops(from);
+                    minutes = NetMonitorLog.ReadMinutes(from);
+                    result = NetMonitorReport.Build(drops, minutes, from, now);
+                }
                 catch (Exception ex) { Ctx.SetStatus("The drop report could not be read: " + ex.Message, true); return; }
                 Ctx.OnUi(() =>
                 {
+                    ShowCharts(drops, minutes, from, now);
                     report = result;
                     reportTitle = "drop report (" + rangeBox.Text.ToLowerInvariant() + ")";
                     progressText.Text = "Drop report for the " + rangeBox.Text.ToLowerInvariant() + ".";
@@ -264,6 +276,69 @@ namespace TweakBench.App
                     Render();
                 });
             });
+        }
+
+        /// <summary>Shows a drop report with its activity charts (also used by the screenshot renderer with sample data).</summary>
+        public void ShowReport(DiagReport r, List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to)
+        {
+            ShowCharts(drops, minutes, from, to);
+            report = r;
+            reportTitle = "drop report";
+            if (copyButton != null) { UpdateButtons(); Render(); }
+        }
+
+        static List<NetMinute> DemoMinutes(DateTime now)
+        {
+            return ChartData.MinutesFromSamples(NetActivity.SampleHistory(now.AddHours(-1), "Jancy", now));
+        }
+
+        void ShowCharts(List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to)
+        {
+            chartHost.Children.Clear();
+            bool any = minutes.Any(m => m.RxBytes > 0 || m.NewConns > 0);
+            var withActivity = drops.Where(d => d.Kind == NetDrop.KindDrop && d.Activity != null && d.Activity.Timeline.Count > 0).OrderByDescending(d => d.Start).Take(5).ToList();
+            if (!any && withActivity.Count == 0) return;
+
+            var panel = new StackPanel();
+            panel.Children.Add(Ui.Heading("Network activity", "H2"));
+            var blurb = Ui.Para("What this PC sent and received, and which apps opened new connections, with drops marked in red. Hover for the numbers. Windows only tells apps without administrator rights how many connections each app has, not how much data each one moves, so speed is for the whole PC.", "Muted", 12);
+            blurb.Margin = new Thickness(0, 3, 0, 10);
+            panel.Children.Add(blurb);
+            // One colour per app across the whole card: the busiest apps over the overview and every close-up.
+            List<ChartBucket> overview = null;
+            if (any)
+            {
+                DateTime first = minutes.Min(m => m.Time);
+                if (first > from) from = first;      // start where monitoring began rather than with an empty stretch
+                overview = ChartData.FromMinutes(minutes, from, to, 240);
+            }
+            var closeUps = withActivity.ToDictionary(d => d, d => ChartData.FromSamples(d.Activity.Timeline));
+            var palette = ChartData.TopApps((overview ?? new List<ChartBucket>()).Concat(closeUps.Values.SelectMany(b => b)).ToList(), 5);
+            if (overview != null) panel.Children.Add(new ActivityChart(overview, drops, false, palette).Root);
+            if (withActivity.Count > 0)
+            {
+                var head = Ui.Text("Just before each drop", "Text", true, 13);
+                head.Margin = new Thickness(0, 14, 0, 4);
+                panel.Children.Add(head);
+                bool open = true;
+                foreach (var d in withActivity)
+                {
+                    string busy = NetActivity.Describe(d.Activity);
+                    var ex = new Expander
+                    {
+                        Header = Ui.Text(d.Start.ToString("ddd d MMM ", CultureInfo.CurrentCulture) + d.Start.ToString("T", CultureInfo.CurrentCulture) + ", down for " + EventAnalyzer.Duration(TimeSpan.FromSeconds(Math.Max(1, Math.Round(d.Seconds))))
+                            + (busy.Length > 0 ? " - " + busy : " - no unusual activity before it"), d.Activity.Spike ? "Text" : "Muted", d.Activity.Spike, 12, true),
+                        IsExpanded = open && d.Activity.Spike,
+                        Margin = new Thickness(0, 4, 0, 4),
+                        Content = new ActivityChart(closeUps[d], new List<NetDrop> { d }, true, palette).Root,
+                    };
+                    if (d.Activity.Spike) open = false;
+                    panel.Children.Add(ex);
+                }
+            }
+            var card = Ui.Card(panel);
+            card.Margin = new Thickness(0, 0, 0, 14);
+            chartHost.Children.Add(card);
         }
 
         void OpenFolder()

@@ -77,7 +77,10 @@ Drive wear and temperature need administrator rights. Command line: `"Tweak Benc
   Wi-Fi link** (still connected, router silent), **the router** (cable connected, router silent), **the modem or provider** (router
   answers, internet does not), or **router or provider** when the router never answers pings. Slow spells and DNS failures are logged
   too. Sleep and the reconnect after waking are not drops. **Show drop report** gives time online, drops by cause with advice and
-  every event with its time. Switch the monitor off and the sign-in value is removed and the monitor stops. Its files are in
+  every event with its time. Every 5 seconds the monitor also counts each app's connections and new connections (no administrator
+  rights needed; per-app data amounts would need them, so speed is for the whole PC), so the drop report can show a **Network
+  activity** chart (download speed and new connections by app, drops in red) and flag drops that followed a spike, naming the busiest
+  app, for example a browser opening hundreds of tabs at once. Switch the monitor off and the sign-in value is removed and the monitor stops. Its files are in
   `%LOCALAPPDATA%\Tweak Bench\logs\network` (`drops.jsonl`, one `minutes-<date>.jsonl` per day, `status.json`), on this PC only.
 
 Command line: `"Tweak Bench.exe" --network-check [file]` and `--network-report [--days N] [file]` (read-only).

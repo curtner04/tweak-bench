@@ -59,6 +59,8 @@ namespace TweakBench.Tools
         /// <summary>For slow spells: the slowest internet answer (ms).</summary>
         public double WorstMs;
         public string Note = "";
+        /// <summary>Network activity just before (connections per app, traffic); null when it was not recorded.</summary>
+        public DropActivity Activity;
 
         [ScriptIgnore] public DateTime Start { get { return NetMonitorLog.ParseTime(StartText); } set { StartText = NetMonitorLog.Stamp(value); } }
         [ScriptIgnore] public DateTime End { get { return NetMonitorLog.ParseTime(EndText); } set { EndText = NetMonitorLog.Stamp(value); } }
@@ -72,6 +74,12 @@ namespace TweakBench.Tools
         public double InternetAvg, InternetMax, RouterAvg;
         /// <summary>Average Wi-Fi signal (dBm); 0 = not Wi-Fi or unknown.</summary>
         public int Signal;
+        /// <summary>Traffic on the adapter (bytes) and the fastest 5 seconds of download (bytes per second).</summary>
+        public long RxBytes, TxBytes;
+        public double PeakRxBps;
+        /// <summary>New connections made in the minute, the most open at once, and the busiest apps.</summary>
+        public int NewConns, OpenMax;
+        public List<AppActivity> Apps = new List<AppActivity>();
 
         [ScriptIgnore] public DateTime Time { get { return NetMonitorLog.ParseTime(TimeText); } set { TimeText = NetMonitorLog.Stamp(value); } }
     }
@@ -473,7 +481,21 @@ namespace TweakBench.Tools
     public static class NetMonitorControl
     {
         public const string Argument = "--net-monitor", RunValueName = "Tweak Bench Network Monitor";
-        public const string MutexName = @"Local\TweakBench.NetworkMonitor", QuitEventName = @"Local\TweakBench.NetworkMonitor.Quit";
+        /// <summary>
+        /// The single-copy lock and the quit signal. A copy pointed at a private data folder (TWEAKBENCH_DATA, as tests and
+        /// scratch builds do) gets its own names, so it can run and be stopped next to the real monitor without touching it.
+        /// </summary>
+        public static string MutexName { get { return @"Local\TweakBench.NetworkMonitor" + Suffix(); } }
+        public static string QuitEventName { get { return @"Local\TweakBench.NetworkMonitor" + Suffix() + ".Quit"; } }
+
+        static string Suffix()
+        {
+            string over = Environment.GetEnvironmentVariable("TWEAKBENCH_DATA");
+            if (string.IsNullOrWhiteSpace(over)) return "";
+            uint h = 2166136261;
+            foreach (char c in over.Trim().TrimEnd('\\', '/').ToLowerInvariant()) { h ^= c; h *= 16777619; }
+            return "." + h.ToString("x8");
+        }
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
         public static bool IsRunning()
@@ -588,7 +610,7 @@ namespace TweakBench.Tools
     /// <summary>The background monitor's loop: one sample a second until asked to quit. Only reads; writes only its own log files.</summary>
     public static class NetMonitor
     {
-        public const int DnsEverySeconds = 30, DnsWhileFailingSeconds = 5, StatusEverySeconds = 3;
+        public const int DnsEverySeconds = 30, DnsWhileFailingSeconds = 5, StatusEverySeconds = 3, ActivityEverySeconds = 5;
 
         public static int Run(string version)
         {
@@ -620,6 +642,9 @@ namespace TweakBench.Tools
             bool lastWireless = false;
             DateTime nextDns = DateTime.MinValue, nextStatus = DateTime.MinValue, nextPrune = DateTime.Now.AddHours(12);
             bool dnsFailing = false;
+            var tracker = new ActivityTracker();
+            var activity = new List<ActivitySample>();
+            DateTime nextActivity = DateTime.MinValue;
             var clock = Stopwatch.StartNew();
             long tick = 0;
             using (var pRouter = new Ping())
@@ -670,8 +695,17 @@ namespace TweakBench.Tools
                         }
                     }
 
+                    if (now >= nextActivity)
+                    {
+                        try { activity.Add(tracker.Sample(now, path != null ? path.AdapterId : adapterId)); }
+                        catch (Exception ex) { status.LastError = "Activity: " + ex.Message; }
+                        activity.RemoveAll(a => a.Time < now.AddMinutes(-65));
+                        nextActivity = now.AddSeconds(ActivityEverySeconds);
+                    }
+
                     detector.Feed(s);
                     if (now.Date != today) { today = now.Date; dropsToday = 0; }
+                    Annotate(detector, activity);
                     Save(detector, ref dropsToday);
 
                     if (now >= nextStatus)
@@ -698,10 +732,20 @@ namespace TweakBench.Tools
                 }
             }
             detector.Stop(DateTime.Now);
+            Annotate(detector, activity);
             Save(detector, ref dropsToday);
             status.State = "stopped";
             status.UpdatedText = NetMonitorLog.Stamp(DateTime.Now);
             try { AtomicFile.WriteAllText(NetMonitorLog.StatusFile, Json.Serialize(status)); } catch (Exception) { }
+        }
+
+        /// <summary>Adds the network activity before each finished drop or slow spell, and each finished minute's activity.</summary>
+        static void Annotate(DropDetector d, List<ActivitySample> activity)
+        {
+            if (activity.Count == 0) return;
+            foreach (var drop in d.Finished)
+                if (drop.Activity == null && drop.Kind != NetDrop.KindDns) drop.Activity = NetActivity.Before(drop.Start, drop.End, activity);
+            foreach (var m in d.FinishedMinutes) NetActivity.FillMinute(m, activity);
         }
 
         static void Save(DropDetector d, ref int dropsToday)
@@ -768,6 +812,8 @@ namespace TweakBench.Tools
             if (d.SignalBefore != 0) extra.Add("signal before " + d.SignalBefore + " dBm");
             if (d.Roamed) extra.Add("came back on another access point");
             if (!string.IsNullOrEmpty(d.Note)) extra.Add(d.Note);
+            string busy = NetActivity.Describe(d.Activity);
+            if (busy.Length > 0) extra.Add(busy);
             return when + ": " + what + " - " + string.Join("; ", extra);
         }
 
@@ -821,6 +867,27 @@ namespace TweakBench.Tools
                 Advise(c, g.Key, g.ToList(), wireless);
                 r.Checks.Add(c);
             }
+            var afterSpike = drops.Where(d => d.Activity != null && d.Activity.Spike).ToList();
+            if (afterSpike.Count > 0)
+            {
+                var suspects = NetActivity.Suspects(drops);
+                var c = new DiagCheck(Area, "Drops after heavy network activity").Set(afterSpike.Count * 2 >= drops.Count && afterSpike.Count >= 2 ? CheckStatus.Warning : CheckStatus.Info,
+                    afterSpike.Count + " of " + drops.Count + " drop(s) came right after far more network activity than usual on this PC.");
+                foreach (var s in suspects) c.Details.Add(s.Item1 + " was the busiest app before " + s.Item2 + " of them");
+                foreach (var d in afterSpike.OrderByDescending(d => d.Start).Take(5)) c.Details.Add(d.Start.ToString("ddd d MMM HH:mm", CultureInfo.CurrentCulture) + ": " + NetActivity.Describe(d.Activity));
+                bool browser = afterSpike.Any(d => d.Activity.SpikeKind == "connections" && d.Activity.TopApps.Count > 0 && NetActivity.IsBrowser(d.Activity.TopApps[0].Name));
+                if (afterSpike.Any(d => d.Activity.SpikeKind == "connections"))
+                {
+                    c.Advice.Add("Hundreds of new connections in a few seconds can overflow the router's connection table (NAT table) or its processor; cheaper and provider-supplied routers then drop connections or restart. Updating the router's firmware, or using a stronger router, usually fixes it.");
+                    if (browser) c.Advice.Add("Opening or reloading many tabs at once does exactly this. Open them in smaller batches, or let the browser load restored tabs only when you click them.");
+                }
+                if (afterSpike.Any(d => d.Activity.SpikeKind == "download" || d.Activity.SpikeKind == "upload"))
+                    c.Advice.Add("A drop that follows a full-speed download or upload points to the router or modem struggling under load (or overheating). Limit the app's speed, turn on SQM/QoS in the router, and check the router is not hot.");
+                if (afterSpike.Count * 2 < drops.Count) c.Details.Add("Most drops did not follow a spike, so heavy activity is probably not the main cause.");
+                r.Checks.Add(c);
+            }
+            else if (drops.Count > 0 && drops.Any(d => d.Activity != null))
+                r.Checks.Add(new DiagCheck(Area, "Drops after heavy network activity").Set(CheckStatus.Good, "None of the drops followed unusual network activity on this PC, so the apps here are not the likely cause."));
             var slow = all.Where(d => d.Kind == NetDrop.KindSlow).ToList();
             if (slow.Count > 0)
             {
@@ -901,6 +968,8 @@ namespace TweakBench.Tools
                 new NetDrop { Kind = NetDrop.KindDrop, Start = now.AddDays(-2).AddHours(-5), End = now.AddDays(-2).AddHours(-5).AddSeconds(12), Seconds = 12, Cause = NetDrop.CauseWifiLink, Wireless = true, SignalBefore = -74 },
                 new NetDrop { Kind = NetDrop.KindSlow, Start = now.AddDays(-1).AddHours(-4), End = now.AddDays(-1).AddHours(-4).AddSeconds(37), Seconds = 37, Cause = NetDrop.CauseUpstreamSlow, Wireless = true, WorstMs = 612 },
                 new NetDrop { Kind = NetDrop.KindDrop, Start = now.AddHours(-3), End = now.AddHours(-3).AddSeconds(95), Seconds = 95, Cause = NetDrop.CausePc, Wireless = true, SignalBefore = -79, Roamed = true },
+                new NetDrop { Kind = NetDrop.KindDrop, Start = now.AddHours(-1), End = now.AddHours(-1).AddSeconds(28), Seconds = 28, Cause = NetDrop.CauseRouter, Wireless = false,
+                    Activity = NetActivity.Before(now.AddHours(-1), now.AddHours(-1).AddSeconds(28), NetActivity.SampleHistory(now.AddHours(-1))) },
             };
         }
     }
