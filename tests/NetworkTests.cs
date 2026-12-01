@@ -134,6 +134,8 @@ namespace TweakBench.Tests
             t.Equal(CheckStatus.Good, BloatTest.Judge(good)[0].Status, "2 ms more is an A+");
             t.Check(BloatTest.Judge(good)[0].Advice.Count == 0, "no advice when fine");
             t.Equal(CheckStatus.Skipped, BloatTest.Judge(new BloatResult { Idle = Pings(25, 0, 12), DownError = "blocked" })[0].Status, "server unreachable: skipped");
+            var half = BloatTest.Judge(new BloatResult { Idle = Pings(25, 0, 12), Download = Pings(50, 0, 12), Upload = Pings(50, 0, 14), BytesUp = 900000000, UpMbps = 750, DownError = "403 Forbidden" })[0];
+            t.Check(half.Status == CheckStatus.Info && half.Summary.StartsWith("Uploads only") && half.Details.Any(d => d.Contains("download half could not run")), "a direction that moved nothing is not graded: " + half.Summary);
             t.Equal(CheckStatus.Skipped, BloatTest.Judge(new BloatResult { Idle = Pings(25, 25, 0) })[0].Status, "no pings: skipped");
 
             var ok = new BurstResult { Wanted = 500, TcpOk = 500, OpenSeconds = 5.2, RouterBefore = Pings(20, 0, 1), InternetBefore = Pings(20, 0, 12), RouterDuring = Pings(80, 0, 1), InternetDuring = Pings(80, 0, 14), InternetAfter = Pings(20, 0, 12) };
