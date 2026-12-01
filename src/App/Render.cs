@@ -138,7 +138,7 @@ namespace TweakBench.App
                 Settle(win);
                 shot("34-network-health");
                 var demoDrops = TweakBench.Tools.NetMonitorReport.SampleDrops(DateTime.Now);
-                var demoMinutes = TweakBench.Tools.ChartData.MinutesFromSamples(TweakBench.Tools.NetActivity.SampleHistory(DateTime.Now.AddHours(-1)));
+                var demoMinutes = TweakBench.Tools.ChartData.MinutesFromSamples(TweakBench.Tools.NetActivity.SampleHistory(DateTime.Now.AddHours(-1), "Jancy", DateTime.Now));
                 window.Pages.OfType<NetworkHealthPage>().First().ShowReport(TweakBench.Tools.NetMonitorReport.Build(demoDrops, demoMinutes, DateTime.Now.AddDays(-7), DateTime.Now), demoDrops, demoMinutes, DateTime.Now.AddHours(-2), DateTime.Now);
                 Settle(win);
                 shot("35-network-drops");

@@ -183,7 +183,9 @@ namespace TweakBench.Tools
                         Marshal.Copy(r, local, 0, 16);
                         key = "t6|" + pid + "|" + BitConverter.ToString(local) + ":" + Marshal.ReadInt32(r + 20) + "|" + BitConverter.ToString(remote) + ":" + Marshal.ReadInt32(r + 44);
                     }
-                    if (state == StateListen) continue;
+                    // Listening sockets are not traffic, and process 0 owns connections that are already closing (TIME_WAIT):
+                    // counting those would show "Idle" as a busy app and count each closing connection as a new one.
+                    if (state == StateListen || pid == 0) continue;
                     into.Add(new Conn { Pid = pid, Key = key });
                 }
             }
@@ -222,6 +224,7 @@ namespace TweakBench.Tools
                         port = Marshal.ReadInt32(r + 20);
                         pid = Marshal.ReadInt32(r + 24);
                     }
+                    if (pid == 0) continue;
                     into.Add(new Conn { Pid = pid, Key = "u" + af + "|" + pid + "|" + addr + ":" + port });
                 }
             }
