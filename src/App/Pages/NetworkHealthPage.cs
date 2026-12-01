@@ -29,7 +29,8 @@ namespace TweakBench.App
         bool running;
         CancellationTokenSource cts;
 
-        Button checkButton, stopButton, copyButton, reportButton, folderButton, dnsButton, markButton;
+        Button checkButton, stopButton, copyButton, reportButton, folderButton, dnsButton, markButton, bloatButton, burstButton;
+        ComboBox burstBox;
         readonly StackPanel markPanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
         CheckBox monitorBox;
         ComboBox rangeBox;
@@ -97,6 +98,18 @@ namespace TweakBench.App
             card.Margin = new Thickness(0, 0, 0, 14);
             root.Children.Add(card);
 
+            // ---- stress tests
+            var stressHead = Ui.Text("Stress tests", "Text", true, 14);
+            var stressText = Ui.Para("Bufferbloat test: downloads and then uploads as fast as possible for 10 seconds each (Cloudflare's speed test, a few hundred MB) and measures how much slower the connection answers while it is full. Calls and games lag when this grows. Connection burst: opens hundreds of connections within 5 seconds, like a browser restoring many tabs, and watches whether the router and the internet keep up. Both take about 30 seconds. The drop monitor may log blips meanwhile.", "Muted", 12);
+            bloatButton = Ui.IconButton("\uE9D9", "Bufferbloat test", StartBloat, "Ghost", "How much the connection slows down when it is full");
+            burstBox = new ComboBox { Width = 150, ToolTip = "How many connections to open at once (a browser opening 200 tabs can make 1,000 or more)" };
+            foreach (int n in BurstTest.Sizes) burstBox.Items.Add(n.ToString("N0", CultureInfo.CurrentCulture) + " connections");
+            burstBox.SelectedIndex = 1;
+            burstButton = Ui.IconButton("\uE945", "Connection burst test", StartBurst, "Ghost", "Open many connections at once and see whether the router keeps up");
+            var stressCard = Ui.Card(Ui.Stack(6, stressHead, stressText, Ui.Row(12, bloatButton, burstBox, burstButton)));
+            stressCard.Margin = new Thickness(0, 0, 0, 14);
+            root.Children.Add(stressCard);
+
             bar = new ProgressBar { Height = 4, Minimum = 0, Maximum = 100, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6) };
             progressText = Ui.Text("", "Muted", false, 12);
             progressText.Margin = new Thickness(0, 0, 0, 10);
@@ -118,6 +131,7 @@ namespace TweakBench.App
         void UpdateButtons()
         {
             checkButton.IsEnabled = !running && !Ctx.IsDemo;
+            bloatButton.IsEnabled = burstButton.IsEnabled = burstBox.IsEnabled = !running && !Ctx.IsDemo;
             monitorBox.IsEnabled = !syncing && !Ctx.IsDemo;
             reportButton.IsEnabled = !running;
             markButton.IsEnabled = !Ctx.IsDemo;
@@ -130,6 +144,35 @@ namespace TweakBench.App
         // ------------------------------------------------------------------ the check
 
         void StartCheck()
+        {
+            RunTest("network check", "Checking the network", (progress, ct) => NetworkCheck.Run(7, progress, ct));
+        }
+
+        void StartBloat()
+        {
+            RunTest("bufferbloat test", "Testing latency under load", (progress, ct) =>
+            {
+                DateTime started = DateTime.Now;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var r = BloatTest.Run(progress, ct);
+                return BloatTest.Report(r, started, clock.Elapsed);
+            });
+        }
+
+        void StartBurst()
+        {
+            int n = BurstTest.Sizes[Math.Max(0, burstBox.SelectedIndex)];
+            RunTest("connection burst test", "Opening " + n + " connections", (progress, ct) =>
+            {
+                DateTime started = DateTime.Now;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var r = BurstTest.Run(n, progress, ct);
+                return BurstTest.Report(r, started, clock.Elapsed);
+            });
+        }
+
+        /// <summary>Runs a check or test in the background with progress, then shows its report.</summary>
+        void RunTest(string title, string busy, Func<Action<string, int>, CancellationToken, DiagReport> work)
         {
             if (running) return;
             running = true;
@@ -145,12 +188,12 @@ namespace TweakBench.App
                 if (p >= 0) bar.Value = p;
             });
             DiagReport result = null;
-            Ctx.RunInBackground("Checking the network", () => { result = NetworkCheck.Run(7, progress, ct); }, () =>
+            Ctx.RunInBackground(busy, () => { result = work(progress, ct); }, () =>
             {
                 running = false;
                 chartHost.Children.Clear();
                 report = result;
-                reportTitle = "network check";
+                reportTitle = title;
                 progressText.Text = (result.Cancelled ? "Stopped early. " : "") + "Finished " + result.Started.ToString("t") + ", took " + EventAnalyzer.Duration(result.Took) + ".";
                 UpdateButtons();
                 Render();
@@ -159,7 +202,7 @@ namespace TweakBench.App
                 running = false;
                 progressText.Text = "";
                 UpdateButtons();
-                Ctx.SetStatus("The network check failed: " + ex.Message, true);
+                Ctx.SetStatus("The " + title + " failed: " + ex.Message, true);
             });
         }
 

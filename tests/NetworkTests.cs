@@ -22,6 +22,57 @@ namespace TweakBench.Tests
             DoubleNat(t);
             Blips(t);
             BeforeAfter(t);
+            LoadTests(t);
+        }
+
+        static PingStats Pings(int sent, int lost, double ms)
+        {
+            var p = new PingStats { Sent = sent, Lost = lost };
+            for (int i = 0; i < sent - lost; i++) p.Times.Add(ms);
+            return p;
+        }
+
+        static void LoadTests(T t)
+        {
+            t.Equal("A+", BloatTest.Grade(3), "A+ under 5 ms");
+            t.Equal("A", BloatTest.Grade(29), "A under 30");
+            t.Equal("B", BloatTest.Grade(59), "B under 60");
+            t.Equal("C", BloatTest.Grade(199), "C under 200");
+            t.Equal("D", BloatTest.Grade(399), "D under 400");
+            t.Equal("F", BloatTest.Grade(400), "F from 400");
+            var c = BloatTest.Judge(BloatTest.Sample())[0];
+            t.Equal(CheckStatus.Warning, c.Status, "sample is a C");
+            t.Check(c.Summary.Contains("Grade C") && c.Summary.Contains("while uploading"), "grade and the worse direction: " + c.Summary);
+            t.Check(c.Advice.Any(a => a.Contains("SQM")) && c.Advice.Any(a => a.Contains("Uploads hurt most")), "SQM and upload advice");
+            var good = new BloatResult { Idle = Pings(25, 0, 12), Download = Pings(50, 0, 14), Upload = Pings(50, 0, 13), DownMbps = 900, UpMbps = 900, BytesDown = 1, BytesUp = 1 };
+            t.Equal(CheckStatus.Good, BloatTest.Judge(good)[0].Status, "2 ms more is an A+");
+            t.Check(BloatTest.Judge(good)[0].Advice.Count == 0, "no advice when fine");
+            t.Equal(CheckStatus.Skipped, BloatTest.Judge(new BloatResult { Idle = Pings(25, 0, 12), DownError = "blocked" })[0].Status, "server unreachable: skipped");
+            var half = BloatTest.Judge(new BloatResult { Idle = Pings(25, 0, 12), Download = Pings(50, 0, 12), Upload = Pings(50, 0, 14), BytesUp = 900000000, UpMbps = 750, DownError = "403 Forbidden" })[0];
+            t.Check(half.Status == CheckStatus.Info && half.Summary.StartsWith("Uploads only") && half.Details.Any(d => d.Contains("download half could not run")), "a direction that moved nothing is not graded: " + half.Summary);
+            t.Equal(CheckStatus.Skipped, BloatTest.Judge(new BloatResult { Idle = Pings(25, 25, 0) })[0].Status, "no pings: skipped");
+
+            var ok = new BurstResult { Wanted = 500, TcpOk = 500, OpenSeconds = 5.2, RouterBefore = Pings(20, 0, 1), InternetBefore = Pings(20, 0, 12), RouterDuring = Pings(80, 0, 1), InternetDuring = Pings(80, 0, 14), InternetAfter = Pings(20, 0, 12) };
+            ok.ConnectMs.AddRange(new double[] { 12, 13, 15 });
+            t.Equal(CheckStatus.Good, BurstTest.Judge(ok)[0].Status, "no losses: good");
+            var beyond = new BurstResult { Wanted = 1000, TcpOk = 700, TcpFailed = 300, OpenSeconds = 9, RouterBefore = Pings(20, 0, 1), InternetBefore = Pings(20, 0, 12), RouterDuring = Pings(80, 0, 1), InternetDuring = Pings(80, 30, 40), InternetAfter = Pings(20, 0, 12) };
+            var b = BurstTest.Judge(beyond)[0];
+            t.Equal(CheckStatus.Problem, b.Status, "failures and losses: problem");
+            t.Check(!b.Summary.Contains("router itself") && b.Advice.Any(a => a.Contains("passthrough")) && b.Advice.Any(a => a.Contains("SYN flood")), "router answered: table or flood protection: " + b.Summary);
+            beyond.RouterDuring = Pings(80, 40, 1);
+            t.Check(BurstTest.Judge(beyond)[0].Summary.Contains("router itself stopped"), "router lost too: the router");
+            var limited = new BurstResult { Wanted = 1000, TcpOk = 800, TcpFailed = 200, OpenSeconds = 6, RouterBefore = Pings(20, 0, 1), InternetBefore = Pings(20, 0, 12), RouterDuring = Pings(80, 0, 1), InternetDuring = Pings(80, 0, 13), InternetAfter = Pings(20, 0, 12) };
+            foreach (var site in new[] { "a", "b", "c", "d", "e", "f" }) limited.ByTarget[site] = new BurstTarget { Ok = site == "a" || site == "b" ? 67 : 167, Failed = site == "a" || site == "b" ? 100 : 0 };
+            limited.FailReasons["refused"] = 200;
+            var l = BurstTest.Judge(limited)[0];
+            t.Equal(CheckStatus.Info, l.Status, "failures at 2 of 6 sites only: the sites limit, not the network (" + l.Summary + ")");
+            t.Check(l.Details.Any(d => d.Contains("200 refused")) && l.Details.Any(d => d.StartsWith("By site: a 100/167")), "per site and reason");
+            var report = new DiagReport();
+            report.Checks.Add(new DiagCheck("X", "y").Set(CheckStatus.Skipped, "Could not run."));
+            t.Check(report.Headline.StartsWith("Nothing could be tested"), "all skipped is not healthy");
+            var slow = new BurstResult { Wanted = 250, TcpOk = 250, OpenSeconds = 5, RouterBefore = Pings(20, 0, 1), InternetBefore = Pings(20, 0, 12), RouterDuring = Pings(80, 0, 2), InternetDuring = Pings(80, 0, 90) };
+            t.Equal(CheckStatus.Warning, BurstTest.Judge(slow)[0].Status, "slowdown only: warning");
+            t.Equal(CheckStatus.Skipped, BurstTest.Judge(new BurstResult { Wanted = 250, Error = "This PC is not connected to a network." })[0].Status, "no network: skipped");
         }
 
         static NetHop Hop(int ttl, string address, params double[] times)

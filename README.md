@@ -87,6 +87,9 @@ Drive wear and temperature need administrator rights. Command line: `"Tweak Benc
   breaks port forwarding. It explains bridge mode / IP passthrough.
 - **Short blips**: losses of 1 or 2 seconds are too short to be drops, but the monitor counts them, per hour and day, notes whether
   the router missed too, and charts them.
+- **Stress tests**: **Bufferbloat test** (about 25 seconds, a few hundred MB from Cloudflare's speed test) grades how much the
+  connection slows down when a download or upload fills it. **Connection burst test** opens hundreds of connections at once, like a
+  browser restoring many tabs, and shows whether the router or the line beyond it gives up.
 - **Before and after**: **Mark a change…** notes something you changed (a new router, a setting, a cable) with its time; the drop
   report then compares drops, blips and online time before and after it.
 
@@ -173,6 +176,7 @@ installed apps and Windows features are not repeated automatically.
 | `--audit [file]` | Read-only report of every tweak's state on this PC |
 | `--network-check [file]` | Network health check as text (read-only; exit code 2 when a problem was found) |
 | `--network-report [--days N] [file]` | What the drop monitor recorded, with likely causes |
+| `--network-bufferbloat [file]` / `--network-burst [N] [file]` | The stress tests as text (they send real traffic; exit code 2 on a problem) |
 | `--network-mark ["what changed"] [--at "<date time>"]` | Marks a change for the before-and-after comparison; lists the marks |
 | `--net-monitor` | The background drop monitor itself (no window; started by the Network health switch and at sign-in) |
 | `--no-elevate` | Opens without asking for administrator rights |

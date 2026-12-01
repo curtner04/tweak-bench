@@ -1,5 +1,9 @@
 # Tweak Bench changelog
 
+## 1.7.0 - 2026-12-01
+
+- Network health: **Stress tests**. **Bufferbloat test** downloads and then uploads as fast as possible for 10 seconds each (Cloudflare's speed test) while pinging, and grades how much slower the connection answers when full (A+ to F), with the speeds and how to set SQM / smart queueing in the router. **Connection burst test** opens 250 to 2,000 connections within 5 seconds, like a browser restoring many tabs, holds them 15 seconds and says whether the router and the internet kept answering, and if not, which one gave up.
+
 ## 1.6.0 - 2026-12-01
 
 - Network health: **Double NAT check**. Check my network now traces the first routers on the way to the internet and warns when two routers in your home both translate addresses (typically the provider's modem-router plus your own). That doubles the connection tables that can overflow when many connections open at once, and breaks port forwarding and UPnP. It explains the fix (bridge mode or IP passthrough on the provider's gateway, or access point mode on your own router). It also asks your router for its own internet address (UPnP, read-only): a public address means no double NAT even when a provider's gateway in IP passthrough still shows up on the way, and a private one confirms it. Carrier-grade NAT at the provider is noted too.
