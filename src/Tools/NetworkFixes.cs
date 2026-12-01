@@ -440,8 +440,9 @@ namespace TweakBench.Tools
                 Why = "When the connection is full, the router lets the download or upload queue up in front of everything else, so calls, games and page loads wait behind it. Smart queueing keeps that queue short.",
             };
             string limits = (double.IsNaN(downMbps) || downMbps <= 0 ? "" : "download " + BloatTest.Mbps(downMbps * 0.9)) + (double.IsNaN(upMbps) || upMbps <= 0 ? "" : (double.IsNaN(downMbps) || downMbps <= 0 ? "" : ", ") + "upload " + BloatTest.Mbps(upMbps * 0.9));
-            g.Steps.Add("Open your router's app or settings page and find the feature for your make:");
-            g.Steps.Add("eero: Settings > Network settings > Optimize for Conferencing and Gaming. Netgear: Dynamic QoS (Nighthawk) or QoS (Orbi). ASUS: Adaptive QoS, or QoS type FQ_CoDel / Cake with the bandwidth set. OpenWrt: install sqm-scripts, choose cake. Ubiquiti UniFi: Smart Queues. Google/Nest Wifi, TP-Link Deco and most provider gateways have no SQM; their QoS only prioritises devices.");
+            g.Steps.Add("Open your router's app or settings page and turn on the feature for your make. eero: Settings > Network settings > Optimize for Conferencing and Gaming.");
+            g.Steps.Add("Netgear: Dynamic QoS (Nighthawk) or QoS (Orbi). ASUS: Adaptive QoS, or QoS type FQ_CoDel or Cake with the bandwidth set. Ubiquiti UniFi: Smart Queues. OpenWrt: install sqm-scripts and choose cake.");
+            g.Steps.Add("Google/Nest Wifi, TP-Link Deco and most provider gateways have no SQM: their QoS only prioritises devices, which doesn't fix this.");
             if (limits.Length > 0) g.Steps.Add("Where it asks for speeds, enter about 90% of what this test measured: " + limits + ".");
             g.Steps.Add("If your router has no SQM, a router that does (or an OpenWrt one) placed behind the provider's gateway fixes it, set up like any router of your own.");
             g.After = "Run the bufferbloat test again. Grade A or B is good for calls and games.";

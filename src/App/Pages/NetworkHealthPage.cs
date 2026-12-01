@@ -135,7 +135,6 @@ namespace TweakBench.App
             root.Children.Add(bar);
             root.Children.Add(progressText);
             root.Children.Add(tabHost);
-            root.Children.Add(chartHost);
             root.Children.Add(results);
 
             timer.Tick += (s, e) => { if (root.IsVisible) RefreshMonitor(); };
@@ -289,7 +288,7 @@ namespace TweakBench.App
                     row.Children.Add(b);
                 }
             }
-            var hide = Ui.IconButton("\uE711", "Hide " + current.Title.Split('(')[0].Trim(), HideCurrent, "Ghost", shown.Count > 1 ? "Hide it and go back to the previous result" : "Hide it");
+            var hide = Ui.IconButton("\uE711", "Hide", HideCurrent, "Ghost", shown.Count > 1 ? "Hide it and go back to the previous result" : "Hide it");
             hide.Margin = new Thickness(0, 0, 0, 4);
             row.Children.Add(hide);
             tabHost.Children.Add(row);
@@ -305,6 +304,7 @@ namespace TweakBench.App
         void Render()
         {
             results.Children.Clear();
+            chartHost.Margin = new Thickness(0, 10, 0, 0);
             if (report == null)
             {
                 results.Children.Add(Ui.Note(Ctx.IsDemo ? "The network check does not run in the demo." : "No check has run yet. For the most useful result, run it while the problem is happening, or turn on the drop monitor and look at its report later.", "Info"));
@@ -313,6 +313,8 @@ namespace TweakBench.App
             DiagnosticsPage.RenderChecks(results, report);
             var fixes = Guides(report, current != null && current.Key == "network check");
             if (fixes != null) results.Children.Insert(Math.Min(1, results.Children.Count), fixes);
+            // The drop report's charts go right under its headline, like the fixes do for a check.
+            if (chartHost.Children.Count > 0) results.Children.Insert(Math.Min(1, results.Children.Count), chartHost);
         }
 
         // ------------------------------------------------------------------ guided fixes
