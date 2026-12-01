@@ -72,6 +72,8 @@ namespace TweakBench.App
                 if (args.Length > 0 && args[0] == "--network-check") return RunNetworkCheck(args);
                 if (args.Length > 0 && args[0] == "--network-report") return RunNetworkReport(args);
                 if (args.Length > 0 && args[0] == "--network-mark") return RunNetworkMark(args);
+                if (args.Length > 0 && args[0] == "--network-bufferbloat") return RunNetworkLoad(args, false);
+                if (args.Length > 0 && args[0] == "--network-burst") return RunNetworkLoad(args, true);
                 if (args.Length > 0 && args[0] == "--render") return RunRender(args);
 
                 bool fromRestart = args.Length == 3 && args[0] == AppRestart.Argument;
@@ -312,6 +314,25 @@ namespace TweakBench.App
             TweakBench.Tools.NetCompare.AddTo(report, TweakBench.Tools.NetCompare.FromLogs(now));
             WriteReport(report.Text("Tweak Bench " + Release.Version + " network drop report, last " + days + " day(s)"), file);
             return 0;
+        }
+
+        /// <summary>--network-bufferbloat [file] / --network-burst [N] [file]: the stress tests as text. They send real traffic. Exit code 2 when a problem was found.</summary>
+        static int RunNetworkLoad(string[] args, bool burst)
+        {
+            int n = 500;
+            string file = null;
+            for (int i = 1; i < args.Length; i++)
+            {
+                int v;
+                if (burst && int.TryParse(args[i], out v)) { n = Math.Max(10, Math.Min(4000, v)); continue; }
+                if (!args[i].StartsWith("--", StringComparison.Ordinal)) file = args[i];
+            }
+            DateTime started = DateTime.Now;
+            var clock = Stopwatch.StartNew();
+            var report = burst ? TweakBench.Tools.BurstTest.Report(TweakBench.Tools.BurstTest.Run(n, null, CancellationToken.None), started, clock.Elapsed)
+                : TweakBench.Tools.BloatTest.Report(TweakBench.Tools.BloatTest.Run(null, CancellationToken.None), started, clock.Elapsed);
+            WriteReport(report.Text("Tweak Bench " + Release.Version + (burst ? " connection burst test" : " bufferbloat test")), file);
+            return report.Count(TweakBench.Tools.CheckStatus.Problem) > 0 ? 2 : 0;
         }
 
         /// <summary>--network-mark "what changed" [--at "2026-12-01 12:30"]: records a change for the before-and-after comparison. No text lists the marks.</summary>

@@ -176,6 +176,7 @@ installed apps and Windows features are not repeated automatically.
 | `--audit [file]` | Read-only report of every tweak's state on this PC |
 | `--network-check [file]` | Network health check as text (read-only; exit code 2 when a problem was found) |
 | `--network-report [--days N] [file]` | What the drop monitor recorded, with likely causes |
+| `--network-bufferbloat [file]` / `--network-burst [N] [file]` | The stress tests as text (they send real traffic; exit code 2 on a problem) |
 | `--network-mark ["what changed"] [--at "<date time>"]` | Marks a change for the before-and-after comparison; lists the marks |
 | `--net-monitor` | The background drop monitor itself (no window; started by the Network health switch and at sign-in) |
 | `--no-elevate` | Opens without asking for administrator rights |
