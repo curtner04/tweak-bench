@@ -24,6 +24,77 @@ namespace TweakBench.Tests
             BeforeAfter(t);
             LoadTests(t);
             Alerts(t);
+            Gateways(t);
+        }
+
+        static void Gateways(T t)
+        {
+            t.Equal("Home", GatewayReader.Title("<html><head><TITLE>\n Home </TITLE></head>"), "page title");
+            t.Check(GatewayReader.LooksAtt("<a href=\"/cgi-bin/home.ha\">", "", "Home"), "AT&T pages end in .ha");
+            t.Check(!GatewayReader.LooksAtt("<html>Deco</html>", "lighttpd", "Deco"), "a Deco is not AT&T");
+            var g = new GatewayInfo { Address = IPAddress.Parse("192.168.1.254"), Reader = "att" };
+            GatewayReader.ApplyAtt(g, "/cgi-bin/sysinfo.ha", "<table><tr><th>Manufacturer</th><td>HUMAX</td></tr><tr><th>Model Number</th><td>BGW320-505</td></tr><tr><th>Software Version</th><td>6.30.5</td></tr><tr><th>Time Since Last Reboot</th><td>12:04:31:07</td></tr></table>");
+            t.Equal("BGW320-505", g.Model, "model");
+            t.Equal("HUMAX BGW320-505", g.Name, "name");
+            GatewayReader.ApplyAtt(g, "/cgi-bin/nattable.ha", "<p>Total sessions in use: 812</p><p>Total sessions available: 8192</p><table><tr><th>Protocol</th><th>Address</th><th>Port</th></tr>"
+                + "<tr><td>tcp</td><td>45.30.1.2</td><td>51000</td></tr><tr><td>tcp</td><td>45.30.1.2</td><td>51001</td></tr><tr><td>udp</td><td>192.168.1.70</td><td>5353</td></tr></table>");
+            t.Check(g.NatUsed == 812 && g.NatMax == 8192, "sessions in use and available");
+            t.Check(g.NatByHost[0].Key == "45.30.1.2" && g.NatByHost[0].Value == 2, "sessions by address");
+            GatewayReader.ApplyAtt(g, "/cgi-bin/logs.ha", "<table><tr><th>Time</th><th>Event</th></tr><tr><td>2026-12-01 12:31:57</td><td>WAN link down</td></tr><tr><td>2026-12-01 12:32:40</td><td>System reboot</td></tr><tr><td>2026-12-01 12:40:00</td><td>DHCP lease renewed</td></tr></table>");
+            t.Equal(3, g.Events.Count, "log rows read");
+            t.Check(g.Events[0].Kind == "line" && g.Events[1].Kind == "restart" && g.Events[2].Kind == "address", "log lines classified");
+            t.Check(GatewayReader.NeedsLogin("<h1>Access Code Required</h1>"), "access code page");
+            t.Check(GatewayReader.NeedsLogin("<form><input type=\"password\" name=\"pw\"></form>"), "password field");
+            t.Check(!GatewayReader.NeedsLogin("<table><tr><th>Model</th><td>X</td></tr></table>"), "a status page needs no login");
+            t.Equal("deco tp-link", GatewayReader.BrandWords("Deco by TP-Link"), "brand words");
+            t.Equal("/webpages/index.html", GatewayReader.MetaRefresh("<meta http-equiv=\"refresh\" content=\"0; URL=/webpages/index.html\" />"), "meta refresh path");
+            t.Check(GatewayReader.MetaRefresh("<meta http-equiv=\"refresh\" content=\"0; URL=http://example.com/\">") == null, "refresh off the device is ignored");
+            t.Equal("tp-link", GatewayReader.BrandWords("<title>Opening...</title><script src=\"js/libs/tpEncrypt.js\"></script>"), "TP-Link web UI fingerprint");
+            t.Check(GatewayReader.WhereIsTheLog("Router tp-link").Contains("Deco app"), "TP-Link log hint");
+            var tp = new GatewayInfo { Address = IPAddress.Parse("192.168.68.1"), Title = "Opening...", Brand = "tp-link", PagesRead = { "/" } };
+            t.Equal("TP-Link router", tp.Name, "placeholder title falls back to the brand");
+            var tc = GatewayReader.Judge(new List<GatewayInfo> { tp }, T0)[0];
+            t.Check(tc.Summary.Contains("Deco app") && !tc.Details.Any(d => d.Contains("Opening")), "TP-Link hint, no placeholder title line");
+            var fw = new GatewayInfo { Address = IPAddress.Parse("192.168.1.254") };
+            GatewayReader.ApplyAtt(fw, "/cgi-bin/logs.ha", "<h2>Firewall Log</h2><table><tr><th>Time</th><th>Source</th><th>Reason</th></tr>"
+                + "<tr><td>2026-12-01 13:01:02</td><td>198.51.100.7</td><td>Unsolicited</td></tr><tr><td>2026-12-01 13:01:09</td><td>198.51.100.8</td><td>Unsolicited</td></tr><tr><td>2026-12-01 13:02:00</td><td>203.0.113.9</td><td>Invalid TCP flags</td></tr></table>");
+            t.Equal(3, fw.FirewallEntries, "firewall rows counted");
+            t.Check(fw.Firewall["Unsolicited"] == 2 && fw.Firewall["Invalid TCP flags"] == 1 && fw.Events.Count == 0, "counted by reason, not read as events");
+            GatewayReader.ApplyAtt(fw, "/cgi-bin/fiberstat.ha", "<h2>Rx Power&nbsp;&nbsp;Currently -157</h2><table><tr><th>Optical WAN Operational Status</th><td>Up</td></tr></table>");
+            t.Equal("-15.7 dBm", fw.Line["Fiber receive power"], "fiber Rx power in tenths of a dBm");
+            t.Equal("Up", fw.Line["Optical WAN Operational Status"], "optical status");
+            GatewayReader.ApplyAtt(fw, "/cgi-bin/lanstatistics.ha", "<table><tr><th>IP Passthrough Status</th><td>Enabled</td></tr><tr><th>Cascaded Router Status</th><td>Disabled</td></tr></table>");
+            t.Equal("Enabled", fw.Passthrough["IP Passthrough Status"], "passthrough status");
+            GatewayReader.ApplyAtt(fw, "/cgi-bin/broadbandstatistics.ha", "<table><tr><th>Broadband Connection Source</th><td>FIBER</td></tr><tr><th>Broadband Connection</th><td>Up</td></tr><tr><th>Line State</th><td>Up</td></tr></table>");
+            t.Equal("Up", fw.Line["Broadband Connection"], "exact label beats a longer one that starts the same");
+            t.Equal("19 days 13 hours", GatewayReader.Uptime(new TimeSpan(19, 13, 44, 28)), "uptime in words");
+            fw.Reader = "att"; fw.PagesRead.Add("/cgi-bin/sysinfo.ha"); fw.Uptime = "12:00:00:00";
+            fw.NeedsLogin.Add("/cgi-bin/nattable.ha");
+            var fc = GatewayReader.Judge(new List<GatewayInfo> { fw }, T0)[0];
+            t.Equal(CheckStatus.Good, fc.Status, "healthy fiber line (" + fc.Summary + ")");
+            t.Check(fc.Details.Any(d => d.StartsWith("Firewall log: 3")) && fc.Details.Any(d => d.Contains("nattable.ha")), "firewall summary and access-code hint");
+            fw.Line["Fiber receive power"] = "-29.0 dBm";
+            t.Equal(CheckStatus.Warning, GatewayReader.Judge(new List<GatewayInfo> { fw }, T0)[0].Status, "weak fiber signal: warning");
+            fw.Line["Fiber receive power"] = "-15.7 dBm"; fw.Line["Broadband Connection"] = "Down";
+            t.Equal(CheckStatus.Problem, GatewayReader.Judge(new List<GatewayInfo> { fw }, T0)[0].Status, "broadband down: problem");
+            TimeSpan up;
+            t.Check(GatewayReader.TryUptime("12:04:31:07", out up) && up == new TimeSpan(12, 4, 31, 7), "d:h:m:s uptime");
+            t.Check(GatewayReader.TryUptime("3 days 01:02:03", out up) && up == new TimeSpan(3, 1, 2, 3), "days and h:m:s");
+            var c = GatewayReader.Judge(new List<GatewayInfo> { g }, T0)[0];
+            t.Equal(CheckStatus.Good, c.Status, "12 days up, 10% table, one line event: fine (" + c.Summary + ")");
+            g.NatUsed = 7500;
+            g.Uptime = "0 days 02:00:00";
+            c = GatewayReader.Judge(new List<GatewayInfo> { g }, T0)[0];
+            t.Equal(CheckStatus.Warning, c.Status, "table 91% full: warning");
+            t.Check(c.Summary.StartsWith("It restarted") && c.Summary.Contains("91% full"), c.Summary);
+            var deco = new GatewayInfo { Address = IPAddress.Parse("192.168.68.1"), Title = "Deco", PagesRead = { "/" } };
+            var dc = GatewayReader.Judge(new List<GatewayInfo> { deco }, T0)[0];
+            t.Check(dc.Status == CheckStatus.Info && dc.Summary.Contains("Deco app"), "unknown make: where its log is");
+            t.Equal(CheckStatus.Skipped, GatewayReader.Judge(new List<GatewayInfo> { new GatewayInfo { Address = IPAddress.Parse("10.0.0.1"), Error = "timed out" } }, T0)[0].Status, "no answer: skipped");
+            t.Check(GatewayReader.WhereIsTheLog("unknown thing").Contains("Status, Logs"), "generic advice");
+            var targets = GatewayReader.Targets(new NetPath { Gateway = IPAddress.Parse("192.168.68.1") }, new List<NetHop> { Hop(1, "192.168.68.1", 0.5), Hop(2, "192.168.1.254", 1) });
+            t.Equal(2, targets.Count, "router and the gateway behind it");
+            t.Equal(1, GatewayReader.Targets(new NetPath { Gateway = IPAddress.Parse("192.168.68.1") }, new List<NetHop> { Hop(1, "192.168.68.1", 0.5), Hop(2, "203.0.113.1", 4) }).Count, "a public hop 2 is not read");
         }
 
         static void Alerts(T t)

@@ -1,5 +1,9 @@
 # Tweak Bench changelog
 
+## 1.9.0 - 2026-12-01
+
+- Network health: **Gateway status**. Check my network now reads the router's status page, and that of a provider gateway right behind it, without signing in. It understands AT&T gateways (BGW210/320, Pace 5268AC, Arris NVG): model, firmware, time since the last restart, how full its connection (NAT) table is and which address uses it most, broadband line counters, and its event log sorted into restarts, line or WAN drops and address renewals. For other makes it names the device and says where its log is (TP-Link Deco, Netgear/Orbi, ASUS, eero, Google/Nest, Xfinity, Verizon, UniFi, Spectrum, ARRIS/Motorola modems, FRITZ!Box, Linksys, OpenWrt). Read-only.
+
 ## 1.8.0 - 2026-12-01
 
 - Network health: **notifications** from the drop monitor, each switched on separately on the monitor card (both off until you tick them). **Drops**: a notification when the internet has been down for 10 seconds and another when it is back, with how long and where; if the connection keeps flapping, they pause for 30 minutes and say so. **Patterns**: 3 or more drops in an hour, 20 or more short blips in an hour, or a drop right after heavy network activity (naming the app), each at most every 2 hours. **Send a test notification** shows one. They are ordinary Windows notifications, so Do not disturb and Settings > System > Notifications apply.
