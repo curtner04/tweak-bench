@@ -32,12 +32,13 @@ namespace TweakBench.App
         double plotLeft = 44, plotWidth;
         public readonly FrameworkElement Root;
 
-        public ActivityChart(List<ChartBucket> buckets, List<NetDrop> drops, bool shortTimes)
+        /// <param name="palette">Apps in colour order, shared by every chart on a card so an app keeps its colour; null picks this chart's busiest.</param>
+        public ActivityChart(List<ChartBucket> buckets, List<NetDrop> drops, bool shortTimes, List<string> palette = null)
         {
             this.buckets = buckets ?? new List<ChartBucket>();
             this.drops = (drops ?? new List<NetDrop>()).Where(d => d.Kind == NetDrop.KindDrop).ToList();
             this.shortTimes = shortTimes;
-            apps = ChartData.TopApps(this.buckets, SeriesKeys.Length);
+            apps = (palette ?? ChartData.TopApps(this.buckets, SeriesKeys.Length)).Take(SeriesKeys.Length).ToList();
 
             var stack = new StackPanel();
             stack.Children.Add(Legend());
@@ -57,7 +58,9 @@ namespace TweakBench.App
         FrameworkElement Legend()
         {
             var wrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            for (int i = 0; i < apps.Count; i++) wrap.Children.Add(Key(SeriesKeys[i], apps[i], false));
+            // Slot i keeps its colour even when an earlier app has nothing in this chart.
+            for (int i = 0; i < apps.Count; i++)
+                if (buckets.Any(b => { int n; return b.NewByApp.TryGetValue(apps[i], out n) && n > 0; })) wrap.Children.Add(Key(SeriesKeys[i], apps[i], false));
             if (buckets.Any(b => b.NewByApp.Keys.Any(k => !apps.Contains(k, StringComparer.OrdinalIgnoreCase)))) wrap.Children.Add(Key("SeriesOther", "Other apps", false));
             if (drops.Count > 0) wrap.Children.Add(Key("Bad", "Connection drop", true));
             return wrap;

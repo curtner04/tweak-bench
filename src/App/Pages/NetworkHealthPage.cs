@@ -304,12 +304,17 @@ namespace TweakBench.App
             var blurb = Ui.Para("What this PC sent and received, and which apps opened new connections, with drops marked in red. Hover for the numbers. Windows only tells apps without administrator rights how many connections each app has, not how much data each one moves, so speed is for the whole PC.", "Muted", 12);
             blurb.Margin = new Thickness(0, 3, 0, 10);
             panel.Children.Add(blurb);
+            // One colour per app across the whole card: the busiest apps over the overview and every close-up.
+            List<ChartBucket> overview = null;
             if (any)
             {
                 DateTime first = minutes.Min(m => m.Time);
                 if (first > from) from = first;      // start where monitoring began rather than with an empty stretch
-                panel.Children.Add(new ActivityChart(ChartData.FromMinutes(minutes, from, to, 240), drops, false).Root);
+                overview = ChartData.FromMinutes(minutes, from, to, 240);
             }
+            var closeUps = withActivity.ToDictionary(d => d, d => ChartData.FromSamples(d.Activity.Timeline));
+            var palette = ChartData.TopApps((overview ?? new List<ChartBucket>()).Concat(closeUps.Values.SelectMany(b => b)).ToList(), 5);
+            if (overview != null) panel.Children.Add(new ActivityChart(overview, drops, false, palette).Root);
             if (withActivity.Count > 0)
             {
                 var head = Ui.Text("Just before each drop", "Text", true, 13);
@@ -325,7 +330,7 @@ namespace TweakBench.App
                             + (busy.Length > 0 ? " - " + busy : " - no unusual activity before it"), d.Activity.Spike ? "Text" : "Muted", d.Activity.Spike, 12, true),
                         IsExpanded = open && d.Activity.Spike,
                         Margin = new Thickness(0, 4, 0, 4),
-                        Content = new ActivityChart(ChartData.FromSamples(d.Activity.Timeline), new List<NetDrop> { d }, true).Root,
+                        Content = new ActivityChart(closeUps[d], new List<NetDrop> { d }, true, palette).Root,
                     };
                     if (d.Activity.Spike) open = false;
                     panel.Children.Add(ex);
