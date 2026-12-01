@@ -67,6 +67,8 @@ namespace TweakBench.Tools
         public const string Area = "Latency under load";
         public const int IdleSeconds = 5, LoadSeconds = 10, Streams = 4, PingMs = 200;
         const string DownUrl = "https://speed.cloudflare.com/__down?bytes=", UpUrl = "https://speed.cloudflare.com/__up";
+        /// <summary>Bytes per download request: the server refuses (403) much more than about 25 MB, so each stream asks again until time is up.</summary>
+        const int DownChunk = 25000000;
 
         public static BloatResult Run(Action<string, int> progress, CancellationToken ct)
         {
@@ -114,7 +116,7 @@ namespace TweakBench.Tools
                 {
                     try
                     {
-                        var req = (HttpWebRequest)WebRequest.Create(upload ? UpUrl : DownUrl + 250000000);
+                        var req = (HttpWebRequest)WebRequest.Create(upload ? UpUrl : DownUrl + DownChunk);
                         req.Timeout = req.ReadWriteTimeout = 5000;
                         req.UserAgent = "TweakBench";
                         if (upload)
@@ -184,17 +186,19 @@ namespace TweakBench.Tools
                 c.Set(CheckStatus.Skipped, "The speed test server could not be reached" + (r.DownError != null ? " (" + r.DownError + ")" : "") + ", so the connection was never loaded.");
                 return list;
             }
-            double down = Added(r.Idle, r.Download), up = Added(r.Idle, r.Upload);
+            // A direction that moved nothing never loaded the line, so it is not graded.
+            double down = r.BytesDown > 0 ? Added(r.Idle, r.Download) : double.NaN, up = r.BytesUp > 0 ? Added(r.Idle, r.Upload) : double.NaN;
             double worst = double.IsNaN(down) ? up : double.IsNaN(up) ? down : Math.Max(down, up);
             string grade = Grade(worst);
             var status = grade == "A+" || grade == "A" ? CheckStatus.Good : grade == "B" ? CheckStatus.Info : grade == "C" ? CheckStatus.Warning : CheckStatus.Problem;
             string which = !double.IsNaN(down) && !double.IsNaN(up) ? (down >= up ? "while downloading" : "while uploading") : !double.IsNaN(down) ? "while downloading" : "while uploading";
-            c.Set(status, "Grade " + grade + ": " + (worst < 5 ? "answers stay as fast under full load as at rest." : "answers slow down by " + NetProbe.Ms(worst) + " " + which + "."));
+            if ((r.BytesDown == 0 || r.BytesUp == 0) && status == CheckStatus.Good) status = CheckStatus.Info;
+            c.Set(status, (r.BytesDown == 0 ? "Uploads only. " : r.BytesUp == 0 ? "Downloads only. " : "") + "Grade " + grade + ": " + (worst < 5 ? "answers stay as fast under full load as at rest." : "answers slow down by " + NetProbe.Ms(worst) + " " + which + "."));
             c.Details.Add("At rest: " + NetProbe.Ms(r.Idle.Median) + " typical");
-            if (r.Download != null && r.Download.Sent > 0) c.Details.Add("While downloading at " + Mbps(r.DownMbps) + ": " + NetProbe.Ms(r.Download.Median) + " typical (+" + NetProbe.Ms(down) + "), " + NetProbe.Ms(r.Download.P95) + " slowest 5%, " + Pct(r.Download.LossPct) + " lost");
-            else if (r.DownError != null) c.Details.Add("Download: " + r.DownError);
-            if (r.Upload != null && r.Upload.Sent > 0) c.Details.Add("While uploading at " + Mbps(r.UpMbps) + ": " + NetProbe.Ms(r.Upload.Median) + " typical (+" + NetProbe.Ms(up) + "), " + NetProbe.Ms(r.Upload.P95) + " slowest 5%, " + Pct(r.Upload.LossPct) + " lost");
-            else if (r.UpError != null) c.Details.Add("Upload: " + r.UpError);
+            if (r.BytesDown == 0) c.Details.Add("The download half could not run" + (r.DownError != null ? ": " + r.DownError : "") + ", so only uploads were graded.");
+            else if (r.Download != null && r.Download.Sent > 0) c.Details.Add("While downloading at " + Mbps(r.DownMbps) + ": " + NetProbe.Ms(r.Download.Median) + " typical (+" + NetProbe.Ms(down) + "), " + NetProbe.Ms(r.Download.P95) + " slowest 5%, " + Pct(r.Download.LossPct) + " lost");
+            if (r.BytesUp == 0) c.Details.Add("The upload half could not run" + (r.UpError != null ? ": " + r.UpError : "") + ", so only downloads were graded.");
+            else if (r.Upload != null && r.Upload.Sent > 0) c.Details.Add("While uploading at " + Mbps(r.UpMbps) + ": " + NetProbe.Ms(r.Upload.Median) + " typical (+" + NetProbe.Ms(up) + "), " + NetProbe.Ms(r.Upload.P95) + " slowest 5%, " + Pct(r.Upload.LossPct) + " lost");
             c.Details.Add("About " + ((r.BytesDown + r.BytesUp) / 1e6).ToString("0", CultureInfo.InvariantCulture) + " MB used. Grades: A+ under 5 ms more, A under 30, B under 60, C under 200, D under 400, F above.");
             if (status <= CheckStatus.Warning)
             {
