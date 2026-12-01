@@ -52,7 +52,7 @@ namespace TweakBench.Tools
     {
         public const string Area = "Gateway";
         const int TimeoutMs = 8000;
-        static readonly string[] AttPages = { "/cgi-bin/sysinfo.ha", "/cgi-bin/broadbandstatistics.ha", "/cgi-bin/fiberstat.ha", "/cgi-bin/lanstatistics.ha", "/cgi-bin/nattable.ha", "/cgi-bin/logs.ha" };
+        static readonly string[] AttPages = { "/cgi-bin/sysinfo.ha", "/cgi-bin/broadbandstatistics.ha", "/cgi-bin/fiberstat.ha", "/cgi-bin/nattable.ha", "/cgi-bin/logs.ha" };
         static readonly string[] Brands = { "deco", "tp-link", "netgear", "orbi", "nighthawk", "asus", "eero", "nest wifi", "google wifi", "xfinity", "technicolor", "verizon", "fios", "unifi", "ubiquiti", "sagemcom", "spectrum", "arris", "surfboard", "motorola", "fritz", "linksys", "velop", "openwrt", "luci" };
 
         public static GatewayInfo Read(IPAddress address)
@@ -189,8 +189,10 @@ namespace TweakBench.Tools
         {
             foreach (string l in labels)
             {
-                var hit = d.FirstOrDefault(kv => kv.Key.Equals(l, StringComparison.OrdinalIgnoreCase) || kv.Key.StartsWith(l, StringComparison.OrdinalIgnoreCase));
-                if (hit.Key != null && hit.Value.Length > 0) return hit.Value;
+                // An exact label first: "Broadband Connection" must not pick up "Broadband Connection Source".
+                var hit = d.FirstOrDefault(kv => kv.Key.Equals(l, StringComparison.OrdinalIgnoreCase) && kv.Value.Length > 0);
+                if (hit.Key == null) hit = d.FirstOrDefault(kv => kv.Key.StartsWith(l, StringComparison.OrdinalIgnoreCase) && kv.Value.Length > 0);
+                if (hit.Key != null) return hit.Value;
             }
             return "";
         }
@@ -226,7 +228,7 @@ namespace TweakBench.Tools
                     if (Math.Abs(v) > 60) v /= 10;   // tenths of a dBm
                     g.Line["Fiber receive power"] = v.ToString("0.0", CultureInfo.InvariantCulture) + " dBm";
                 }
-                foreach (string key in new[] { "Optical WAN Operational Status", "Link State", "Last Change" })
+                foreach (string key in new[] { "Optical WAN Operational Status", "Link State" })
                 {
                     string val = Find(pairs, key);
                     if (val.Length > 0 && val.Length < 80) g.Line[key] = val;
@@ -344,7 +346,7 @@ namespace TweakBench.Tools
                 TimeSpan up;
                 if (g.Uptime.Length > 0)
                 {
-                    c.Details.Add("Up for " + g.Uptime);
+                    c.Details.Add("Up for " + (TryUptime(g.Uptime, out up) ? Uptime(up) : g.Uptime));
                     if (TryUptime(g.Uptime, out up) && up < TimeSpan.FromDays(1)) { parts.Add("it restarted " + EventAnalyzer.Duration(up) + " ago"); status = CheckStatus.Info; }
                 }
                 if (g.NatUsed >= 0)
@@ -388,6 +390,13 @@ namespace TweakBench.Tools
                 c.Set(status, parts.Count == 0 ? "Read its status pages: nothing unusual." : char.ToUpper(parts[0][0]) + parts[0].Substring(1) + (parts.Count > 1 ? "; " + string.Join("; ", parts.Skip(1)) : "") + ".");
             }
             return list;
+        }
+
+        public static string Uptime(TimeSpan up)
+        {
+            if (up.TotalDays >= 1) return up.Days + (up.Days == 1 ? " day " : " days ") + up.Hours + (up.Hours == 1 ? " hour" : " hours");
+            if (up.TotalHours >= 1) return up.Hours + (up.Hours == 1 ? " hour " : " hours ") + up.Minutes + " min";
+            return up.Minutes + " min";
         }
 
         /// <summary>Parses "3 days 04:12:56", "03:04:12:56" (d:h:m:s) or "04:12:56".</summary>

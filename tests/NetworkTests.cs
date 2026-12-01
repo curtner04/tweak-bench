@@ -57,7 +57,9 @@ namespace TweakBench.Tests
             t.Equal("Up", fw.Line["Optical WAN Operational Status"], "optical status");
             GatewayReader.ApplyAtt(fw, "/cgi-bin/lanstatistics.ha", "<table><tr><th>IP Passthrough Status</th><td>Enabled</td></tr><tr><th>Cascaded Router Status</th><td>Disabled</td></tr></table>");
             t.Equal("Enabled", fw.Passthrough["IP Passthrough Status"], "passthrough status");
-            GatewayReader.ApplyAtt(fw, "/cgi-bin/broadbandstatistics.ha", "<table><tr><th>Broadband Connection</th><td>Up</td></tr><tr><th>Line State</th><td>Up</td></tr></table>");
+            GatewayReader.ApplyAtt(fw, "/cgi-bin/broadbandstatistics.ha", "<table><tr><th>Broadband Connection Source</th><td>FIBER</td></tr><tr><th>Broadband Connection</th><td>Up</td></tr><tr><th>Line State</th><td>Up</td></tr></table>");
+            t.Equal("Up", fw.Line["Broadband Connection"], "exact label beats a longer one that starts the same");
+            t.Equal("19 days 13 hours", GatewayReader.Uptime(new TimeSpan(19, 13, 44, 28)), "uptime in words");
             fw.Reader = "att"; fw.PagesRead.Add("/cgi-bin/sysinfo.ha"); fw.Uptime = "12:00:00:00";
             fw.NeedsLogin.Add("/cgi-bin/nattable.ha");
             var fc = GatewayReader.Judge(new List<GatewayInfo> { fw }, T0)[0];
