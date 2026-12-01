@@ -34,6 +34,8 @@ namespace TweakBench.Tests
             KnowledgeFixes(t);
             FactsInAdvice(t);
             Ordering(t);
+            Acknowledged(t);
+            ReportEventsNewestFirst(t);
         }
 
         static void Binary6008(T t)
@@ -295,6 +297,57 @@ namespace TweakBench.Tests
             for (int i = 0; i < 3; i++) list.Add(EventSamples.AppCrash(Day.AddHours(5 + i), "Game.exe"));
             var a = EventAnalyzer.Analyze(list, Day, Day.AddDays(1));
             t.Equal("graphics", a.Incidents[0].Kind, "within 'worth a look', graphics comes before app crashes even when older");
+        }
+
+        static void Acknowledged(T t)
+        {
+            Func<int, DateTime, Incident> paging = (n, last) => new Incident { Kind = "disk", Title = "An error while Windows was swapping memory to disk (" + n + " times)", Time = Day, LastTime = last, Count = n };
+            var first = paging(112, Day.AddDays(7).AddHours(4));
+            t.Equal("disk|An error while Windows was swapping memory to disk", EventAcks.Key(first), "the key leaves out the count");
+            t.Equal(EventAcks.Key(paging(3, Day)), EventAcks.Key(first), "same problem, same key, whatever the count");
+            t.Equal("hardware|Fatal hardware errors", EventAcks.Key(new Incident { Kind = "hardware", Title = "Fatal hardware errors (5)" }), "a bare count in brackets is left out");
+            t.Equal("update-failed|Store app update failed to install: Photos", EventAcks.Key(new Incident { Kind = "update-failed", Title = "Store app update failed to install: Photos (1,204 tries)" }), "tries with a thousands separator are left out");
+            t.Check(EventAcks.Key(paging(1, Day)) != EventAcks.Key(new Incident { Kind = "other", Title = first.Title }), "the kind is part of the key");
+
+            string file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "TweakBench-acks-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                var acks = EventAcks.Load(file);
+                t.Check(!acks.IsAcknowledged(first), "nothing is acknowledged when there is no file");
+                acks.Acknowledge(first, Day.AddDays(7).AddHours(9));
+                t.Check(acks.IsAcknowledged(first), "acknowledged after Acknowledge");
+                t.Check(acks.IsAcknowledged(paging(150, Day.AddDays(7).AddHours(4))), "still acknowledged on a later read with a different count and range");
+                t.Check(!acks.IsAcknowledged(paging(113, Day.AddDays(7).AddHours(5))), "opens again when the problem happens after the acknowledgement");
+                acks.Save(Day.AddDays(7).AddHours(9));
+
+                var again = EventAcks.Load(file);
+                t.Check(again.IsAcknowledged(first), "the acknowledgement survives a restart");
+                again.Acknowledge(paging(5, Day.AddDays(1)), Day.AddDays(7).AddHours(10));
+                t.Check(again.IsAcknowledged(first), "acknowledging an older card of the same problem does not take back a later one");
+                again.Unacknowledge(first);
+                t.Check(!again.IsAcknowledged(first), "Unacknowledge shows it again");
+                again.Acknowledge(first);
+                again.Save(Day.AddDays(7).AddHours(9) + EventAcks.KeepFor + TimeSpan.FromDays(1));
+                t.Equal(0, EventAcks.Load(file).Count, "old acknowledgements are dropped when saving");
+
+                System.IO.File.WriteAllText(file, "not json");
+                t.Equal(0, EventAcks.Load(file).Count, "an unreadable file means nothing acknowledged");
+            }
+            finally
+            {
+                foreach (string f in new[] { file, file + ".previous", file + ".tmp" }) try { System.IO.File.Delete(f); } catch (Exception) { }
+            }
+        }
+
+        static void ReportEventsNewestFirst(T t)
+        {
+            var list = new List<LogEvent>();
+            for (int i = 0; i < 3; i++) list.Add(EventSamples.DisplayReset(Day.AddHours(1 + i)));
+            var a = EventAnalyzer.Analyze(list, Day, Day.AddDays(1));
+            string report = EventReport.Text(a);
+            int newest = report.IndexOf(Day.AddHours(3).ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            int oldest = report.IndexOf(Day.AddHours(1).ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            t.Check(newest >= 0 && oldest > newest, "the report lists a problem's events newest first");
         }
 
         static readonly DateTime Day = new DateTime(2026, 11, 14);
