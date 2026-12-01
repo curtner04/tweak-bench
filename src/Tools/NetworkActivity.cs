@@ -347,11 +347,11 @@ namespace TweakBench.Tools
         }
 
         /// <summary>Sample activity for screenshots and tests: a quiet hour, then a browser opening hundreds of connections just before <paramref name="spikeAt"/>.</summary>
-        public static List<ActivitySample> SampleHistory(DateTime spikeAt, string app = "Jancy")
+        public static List<ActivitySample> SampleHistory(DateTime spikeAt, string app = "Jancy", DateTime? until = null)
         {
             var list = new List<ActivitySample>();
             var rnd = new Random(7);
-            for (DateTime t = spikeAt.AddMinutes(-65); t < spikeAt.AddMinutes(3); t = t.AddSeconds(5))
+            for (DateTime t = spikeAt.AddMinutes(-65); t < (until ?? spikeAt.AddMinutes(3)); t = t.AddSeconds(5))
             {
                 bool spike = t >= spikeAt.AddSeconds(-90) && t < spikeAt;
                 int browserNew = spike ? 25 + rnd.Next(20) : rnd.Next(2);

@@ -18,6 +18,27 @@ namespace TweakBench.Tests
             Events(t);
             LogFiles(t);
             Activity(t);
+            MonitorNames(t);
+        }
+
+        static void MonitorNames(T t)
+        {
+            string saved = Environment.GetEnvironmentVariable("TWEAKBENCH_DATA");
+            try
+            {
+                Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", null);
+                t.Equal(@"Local\TweakBench.NetworkMonitor", NetMonitorControl.MutexName, "real monitor keeps its lock name");
+                t.Equal(@"Local\TweakBench.NetworkMonitor.Quit", NetMonitorControl.QuitEventName, "real monitor keeps its quit name");
+                Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", @"C:\Temp\tb-a\data");
+                string a = NetMonitorControl.MutexName, aq = NetMonitorControl.QuitEventName;
+                t.Check(a.StartsWith(@"Local\TweakBench.NetworkMonitor.") && a != @"Local\TweakBench.NetworkMonitor", "a scratch copy gets its own lock");
+                t.Check(aq.EndsWith(".Quit") && aq != @"Local\TweakBench.NetworkMonitor.Quit", "a scratch copy gets its own quit signal");
+                Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", @"c:\temp\TB-A\data\");
+                t.Equal(a, NetMonitorControl.MutexName, "same folder, same lock");
+                Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", @"C:\Temp\tb-b\data");
+                t.Check(NetMonitorControl.MutexName != a, "another folder, another lock");
+            }
+            finally { Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", saved); }
         }
 
         static void Activity(T t)

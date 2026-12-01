@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.IO;
@@ -288,7 +289,7 @@ namespace TweakBench.App
 
         static List<NetMinute> DemoMinutes(DateTime now)
         {
-            return ChartData.MinutesFromSamples(NetActivity.SampleHistory(now.AddHours(-1)));
+            return ChartData.MinutesFromSamples(NetActivity.SampleHistory(now.AddHours(-1), "Jancy", now));
         }
 
         void ShowCharts(List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to)
@@ -320,7 +321,7 @@ namespace TweakBench.App
                     string busy = NetActivity.Describe(d.Activity);
                     var ex = new Expander
                     {
-                        Header = Ui.Text(d.Start.ToString("ddd d MMM HH:mm:ss") + ", down for " + EventAnalyzer.Duration(TimeSpan.FromSeconds(Math.Max(1, Math.Round(d.Seconds))))
+                        Header = Ui.Text(d.Start.ToString("ddd d MMM ", CultureInfo.CurrentCulture) + d.Start.ToString("T", CultureInfo.CurrentCulture) + ", down for " + EventAnalyzer.Duration(TimeSpan.FromSeconds(Math.Max(1, Math.Round(d.Seconds))))
                             + (busy.Length > 0 ? " - " + busy : " - no unusual activity before it"), d.Activity.Spike ? "Text" : "Muted", d.Activity.Spike, 12, true),
                         IsExpanded = open && d.Activity.Spike,
                         Margin = new Thickness(0, 4, 0, 4),

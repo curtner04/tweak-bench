@@ -481,7 +481,21 @@ namespace TweakBench.Tools
     public static class NetMonitorControl
     {
         public const string Argument = "--net-monitor", RunValueName = "Tweak Bench Network Monitor";
-        public const string MutexName = @"Local\TweakBench.NetworkMonitor", QuitEventName = @"Local\TweakBench.NetworkMonitor.Quit";
+        /// <summary>
+        /// The single-copy lock and the quit signal. A copy pointed at a private data folder (TWEAKBENCH_DATA, as tests and
+        /// scratch builds do) gets its own names, so it can run and be stopped next to the real monitor without touching it.
+        /// </summary>
+        public static string MutexName { get { return @"Local\TweakBench.NetworkMonitor" + Suffix(); } }
+        public static string QuitEventName { get { return @"Local\TweakBench.NetworkMonitor" + Suffix() + ".Quit"; } }
+
+        static string Suffix()
+        {
+            string over = Environment.GetEnvironmentVariable("TWEAKBENCH_DATA");
+            if (string.IsNullOrWhiteSpace(over)) return "";
+            uint h = 2166136261;
+            foreach (char c in over.Trim().TrimEnd('\\', '/').ToLowerInvariant()) { h ^= c; h *= 16777619; }
+            return "." + h.ToString("x8");
+        }
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
         public static bool IsRunning()

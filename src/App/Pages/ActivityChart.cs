@@ -175,7 +175,8 @@ namespace TweakBench.App
             }
 
             // Time axis: start, middle, end.
-            string fmt = shortTimes ? "T" : span > 2 * 86400 ? "ddd d MMM HH:mm" : "ddd HH:mm";
+            string hm = CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern;
+            string fmt = shortTimes ? "T" : span > 2 * 86400 ? "ddd d MMM " + hm : "ddd " + hm;
             canvas.Children.Add(Label(from.ToString(fmt, CultureInfo.CurrentCulture), plotLeft, barBottom + 3));
             canvas.Children.Add(Label(from.AddSeconds(span / 2).ToString(fmt, CultureInfo.CurrentCulture), plotLeft + plotWidth / 2 - 30, barBottom + 3));
             canvas.Children.Add(Label(to.ToString(fmt, CultureInfo.CurrentCulture), plotLeft + plotWidth, barBottom + 3, true));
@@ -196,8 +197,9 @@ namespace TweakBench.App
             cursor.X1 = cursor.X2 = x;
             cursor.Visibility = Visibility.Visible;
 
-            string fmt = shortTimes ? "T" : "ddd d MMM HH:mm";
-            var lines = new List<string> { b.Start.ToString(fmt, CultureInfo.CurrentCulture) + " – " + b.End.ToString(shortTimes ? "T" : "HH:mm", CultureInfo.CurrentCulture) };
+            string hm = CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern;
+            string fmt = shortTimes ? "T" : "ddd d MMM " + hm;
+            var lines = new List<string> { b.Start.ToString(fmt, CultureInfo.CurrentCulture) + " – " + b.End.ToString(shortTimes ? "T" : hm, CultureInfo.CurrentCulture) };
             if (!b.HasData) lines.Add("Not monitored");
             else
             {
