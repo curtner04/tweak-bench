@@ -46,7 +46,7 @@ for you to install them, so it does not restart for them on its own; install onc
 | Windows features | Windows Sandbox, Hyper-V, WSL, .NET 3.5, SMB 1.0 and other optional features, enabled or disabled with DISM (no automatic restart) |
 | Repair & tools | System File Checker, DISM repair and clean-up, Windows Update reset, network reset, DNS flush, temporary files, restore point, File Explorer restart, and 27 classic Windows tools |
 | Event viewer | What Windows logged, in plain words: "What matters" (crashes, freezes, restarts that did not come back, hardware, graphics, disk and app problems, each explained with a likely cause and what to do), start-ups and shutdowns, and every event with filters |
-| Network health | Check my network: Wi-Fi signal and channel, router, internet and DNS tested separately, with where the trouble is and what to do, plus Windows' record of recent drops. Drop monitor: logs every drop in the background with its likely cause |
+| Network health | Check my network: Wi-Fi signal and channel, router, internet and DNS tested separately, with where the trouble is and what to do, plus Windows' record of recent drops. Drop monitor: logs every drop and blip in the background with its likely cause, and compares before and after changes you mark. Double NAT check |
 | Diagnostics | Run diagnostic: graphics card (device status, NVIDIA sensors, driver resets and Xid errors), memory and processor load tests, drive health, battery wear, device problems and stability. Watch while you play: samples an NVIDIA card every second under load |
 | History | Every change with its previous values, undo per change or per batch, and saved profiles |
 
@@ -82,8 +82,16 @@ Drive wear and temperature need administrator rights. Command line: `"Tweak Benc
   activity** chart (download speed and new connections by app, drops in red) and flag drops that followed a spike, naming the busiest
   app, for example a browser opening hundreds of tabs at once. Switch the monitor off and the sign-in value is removed and the monitor stops. Its files are in
   `%LOCALAPPDATA%\Tweak Bench\logs\network` (`drops.jsonl`, one `minutes-<date>.jsonl` per day, `status.json`), on this PC only.
+- **Double NAT**: the check also traces the first routers on the way and warns when two routers in your home both translate
+  addresses (for example the provider's gateway plus your own router), which doubles the connection tables that can overflow and
+  breaks port forwarding. It explains bridge mode / IP passthrough.
+- **Short blips**: losses of 1 or 2 seconds are too short to be drops, but the monitor counts them, per hour and day, notes whether
+  the router missed too, and charts them.
+- **Before and after**: **Mark a change…** notes something you changed (a new router, a setting, a cable) with its time; the drop
+  report then compares drops, blips and online time before and after it.
 
-Command line: `"Tweak Bench.exe" --network-check [file]` and `--network-report [--days N] [file]` (read-only).
+Command line: `"Tweak Bench.exe" --network-check [file]` and `--network-report [--days N] [file]` (read-only), and
+`--network-mark "what changed" [--at "<date time>"]` to mark a change.
 
 ## Event viewer
 
@@ -165,6 +173,7 @@ installed apps and Windows features are not repeated automatically.
 | `--audit [file]` | Read-only report of every tweak's state on this PC |
 | `--network-check [file]` | Network health check as text (read-only; exit code 2 when a problem was found) |
 | `--network-report [--days N] [file]` | What the drop monitor recorded, with likely causes |
+| `--network-mark ["what changed"] [--at "<date time>"]` | Marks a change for the before-and-after comparison; lists the marks |
 | `--net-monitor` | The background drop monitor itself (no window; started by the Network health switch and at sign-in) |
 | `--no-elevate` | Opens without asking for administrator rights |
 | `--render <folder> [--theme light\|dark]` | Development: renders every page from demo data to PNG files; never touches the PC |

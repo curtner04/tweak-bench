@@ -100,6 +100,17 @@ namespace TweakBench.Tools
     }
 
     /// <summary>One DNS query to one server.</summary>
+    /// <summary>One router on the way to the internet (a tracert line).</summary>
+    public sealed class NetHop
+    {
+        public int Ttl;
+        /// <summary>null = it did not answer.</summary>
+        public IPAddress Address;
+        public bool Reached;
+        public List<double> Times = new List<double>();
+        public double Median { get { return Times.Count == 0 ? double.NaN : NetProbe.Percentile(Times, 50); } }
+    }
+
     public sealed class DnsResult
     {
         public string Server = "";
@@ -271,6 +282,185 @@ namespace TweakBench.Tools
                 return r != null && r.Status == IPStatus.Success ? Math.Max(r.RoundtripTime, 0.5) : double.NaN;
             }
             catch (Exception) { return double.NaN; }
+        }
+
+        /// <summary>
+        /// The first <paramref name="maxHops"/> routers on the way to <paramref name="target"/> (like tracert), each asked <paramref name="tries"/> times.
+        /// A hop that never answers is listed with no address. Stops early at the target.
+        /// </summary>
+        public static List<NetHop> TraceHops(IPAddress target, int maxHops, int tries, CancellationToken ct)
+        {
+            var hops = new List<NetHop>();
+            using (var ping = new Ping())
+            {
+                for (int ttl = 1; ttl <= maxHops && !ct.IsCancellationRequested; ttl++)
+                {
+                    var hop = new NetHop { Ttl = ttl };
+                    for (int i = 0; i < tries; i++)
+                    {
+                        try
+                        {
+                            var clock = Stopwatch.StartNew();
+                            var r = ping.Send(target, 1000, new byte[32], new PingOptions(ttl, true));
+                            double ms = clock.Elapsed.TotalMilliseconds;
+                            if (r == null || (r.Status != IPStatus.TtlExpired && r.Status != IPStatus.Success) || r.Address == null) continue;
+                            hop.Address = r.Address;
+                            hop.Reached = r.Status == IPStatus.Success;
+                            hop.Times.Add(r.Status == IPStatus.Success && r.RoundtripTime > 0 ? r.RoundtripTime : Math.Max(0.5, ms));
+                        }
+                        catch (Exception) { }
+                    }
+                    hops.Add(hop);
+                    if (hop.Reached) break;
+                }
+            }
+            return hops;
+        }
+
+        // ------------------------------------------------------------------ the router's own internet address (UPnP, read-only)
+
+        /// <summary>
+        /// Asks the router for the internet (WAN) address it holds, with UPnP: an SSDP search answered by <paramref name="gateway"/>, its
+        /// device description, then GetExternalIPAddress on its WANIPConnection or WANPPPConnection service. Read-only. Null when the
+        /// router has UPnP off or does not answer; <paramref name="error"/> then says why.
+        /// </summary>
+        public static IPAddress RouterWanAddress(IPAddress gateway, int timeoutMs, out string error)
+        {
+            error = null;
+            if (gateway == null) { error = "no router"; return null; }
+            var locations = new List<string>();
+            try
+            {
+                using (var udp = new UdpClient(new IPEndPoint(IPAddress.Any, 0)))
+                {
+                    udp.Client.ReceiveTimeout = 300;
+                    foreach (string st in new[] { "urn:schemas-upnp-org:device:InternetGatewayDevice:1", "urn:schemas-upnp-org:device:InternetGatewayDevice:2", "urn:schemas-upnp-org:service:WANIPConnection:1" })
+                    {
+                        byte[] req = Encoding.ASCII.GetBytes("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: " + st + "\r\n\r\n");
+                        udp.Send(req, req.Length, new IPEndPoint(IPAddress.Parse("239.255.255.250"), 1900));
+                        udp.Send(req, req.Length, new IPEndPoint(gateway, 1900));
+                    }
+                    var clock = Stopwatch.StartNew();
+                    while (clock.ElapsedMilliseconds < Math.Min(timeoutMs, 2500))
+                    {
+                        try
+                        {
+                            var from = new IPEndPoint(IPAddress.Any, 0);
+                            byte[] data = udp.Receive(ref from);
+                            if (!from.Address.Equals(gateway)) continue;
+                            string loc = SsdpLocation(Encoding.ASCII.GetString(data));
+                            if (loc != null && !locations.Contains(loc)) locations.Add(loc);
+                        }
+                        catch (SocketException) { if (locations.Count > 0) break; }
+                    }
+                }
+            }
+            catch (Exception ex) { error = ex.Message; return null; }
+            if (locations.Count == 0) { error = "the router did not answer a UPnP search (UPnP is probably off)"; return null; }
+            foreach (string loc in locations)
+            {
+                try
+                {
+                    string desc = HttpText(loc, null, null, timeoutMs);
+                    foreach (var svc in UpnpWanServices(desc, loc))
+                    {
+                        string body = "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:GetExternalIPAddress xmlns:u=\""
+                            + svc.Item1 + "\"/></s:Body></s:Envelope>";
+                        try
+                        {
+                            IPAddress a = UpnpExternalAddress(HttpText(svc.Item2, body, "\"" + svc.Item1 + "#GetExternalIPAddress\"", timeoutMs));
+                            if (a != null) return a;
+                        }
+                        catch (Exception ex) { error = ex.Message; }
+                    }
+                }
+                catch (Exception ex) { error = ex.Message; }
+            }
+            if (error == null) error = "the router has no UPnP internet connection service";
+            return null;
+        }
+
+        static string HttpText(string url, string soapBody, string soapAction, int timeoutMs)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Timeout = req.ReadWriteTimeout = timeoutMs;
+            req.Proxy = null;
+            if (soapBody != null)
+            {
+                req.Method = "POST";
+                req.ContentType = "text/xml; charset=\"utf-8\"";
+                req.Headers.Add("SOAPAction", soapAction);
+                byte[] bytes = Encoding.UTF8.GetBytes(soapBody);
+                req.ContentLength = bytes.Length;
+                using (var s = req.GetRequestStream()) s.Write(bytes, 0, bytes.Length);
+            }
+            using (var resp = req.GetResponse())
+            using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            {
+                var buf = new char[256 * 1024];
+                int n = reader.ReadBlock(buf, 0, buf.Length);
+                return new string(buf, 0, n);
+            }
+        }
+
+        /// <summary>The LOCATION header of an SSDP answer (pure).</summary>
+        public static string SsdpLocation(string answer)
+        {
+            foreach (string line in (answer ?? "").Split('\n'))
+            {
+                int colon = line.IndexOf(':');
+                if (colon > 0 && line.Substring(0, colon).Trim().Equals("LOCATION", StringComparison.OrdinalIgnoreCase))
+                {
+                    string v = line.Substring(colon + 1).Trim();
+                    return v.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? v : null;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>The WAN connection services (type, absolute control URL) in a UPnP device description (pure).</summary>
+        public static List<Tuple<string, string>> UpnpWanServices(string xml, string location)
+        {
+            var list = new List<Tuple<string, string>>();
+            if (string.IsNullOrEmpty(xml)) return list;
+            var baseMatch = System.Text.RegularExpressions.Regex.Match(xml, @"<URLBase>\s*([^<]+?)\s*</URLBase>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            Uri root;
+            if (!Uri.TryCreate(baseMatch.Success ? baseMatch.Groups[1].Value : location, UriKind.Absolute, out root)) return list;
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(xml, @"<service>(.*?)</service>", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline))
+            {
+                var type = System.Text.RegularExpressions.Regex.Match(m.Groups[1].Value, @"<serviceType>\s*([^<]+?)\s*</serviceType>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var ctl = System.Text.RegularExpressions.Regex.Match(m.Groups[1].Value, @"<controlURL>\s*([^<]+?)\s*</controlURL>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!type.Success || !ctl.Success) continue;
+                string t = type.Groups[1].Value;
+                if (t.IndexOf(":WANIPConnection:", StringComparison.OrdinalIgnoreCase) < 0 && t.IndexOf(":WANPPPConnection:", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                Uri url;
+                if (Uri.TryCreate(root, ctl.Groups[1].Value, out url) && url.Scheme == Uri.UriSchemeHttp) list.Add(Tuple.Create(t, url.ToString()));
+            }
+            return list;
+        }
+
+        /// <summary>NewExternalIPAddress from a GetExternalIPAddress answer (pure); null when missing, empty or 0.0.0.0.</summary>
+        public static IPAddress UpnpExternalAddress(string soap)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(soap ?? "", @"<NewExternalIPAddress>\s*([0-9.]+)\s*</NewExternalIPAddress>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            IPAddress a;
+            return m.Success && IPAddress.TryParse(m.Groups[1].Value, out a) && !a.Equals(IPAddress.Any) ? a : null;
+        }
+
+        /// <summary>Home and office address ranges (10/8, 172.16/12, 192.168/16): a router with one of these is inside someone's own network.</summary>
+        public static bool IsPrivate(IPAddress a)
+        {
+            if (a == null || a.AddressFamily != AddressFamily.InterNetwork) return false;
+            byte[] b = a.GetAddressBytes();
+            return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+        }
+
+        /// <summary>The carrier-grade NAT range (100.64/10): the provider shares one public address among many customers.</summary>
+        public static bool IsCarrierNat(IPAddress a)
+        {
+            if (a == null || a.AddressFamily != AddressFamily.InterNetwork) return false;
+            byte[] b = a.GetAddressBytes();
+            return b[0] == 100 && b[1] >= 64 && b[1] <= 127;
         }
 
         /// <summary>Pings <paramref name="target"/> <paramref name="count"/> times, one every <paramref name="intervalMs"/>.</summary>

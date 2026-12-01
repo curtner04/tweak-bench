@@ -138,10 +138,19 @@ namespace TweakBench.App
                 Settle(win);
                 shot("34-network-health");
                 var demoDrops = TweakBench.Tools.NetMonitorReport.SampleDrops(DateTime.Now);
-                var demoMinutes = TweakBench.Tools.ChartData.MinutesFromSamples(TweakBench.Tools.NetActivity.SampleHistory(DateTime.Now.AddHours(-1), "Jancy", DateTime.Now));
-                window.Pages.OfType<NetworkHealthPage>().First().ShowReport(TweakBench.Tools.NetMonitorReport.Build(demoDrops, demoMinutes, DateTime.Now.AddDays(-7), DateTime.Now), demoDrops, demoMinutes, DateTime.Now.AddHours(-2), DateTime.Now);
+                var demoMinutes = NetworkHealthPage.DemoMinutes(DateTime.Now);
+                window.Pages.OfType<NetworkHealthPage>().First().ShowReport(NetworkHealthPage.DemoReport(demoDrops, demoMinutes, DateTime.Now.AddDays(-7), DateTime.Now), demoDrops, demoMinutes, DateTime.Now.AddHours(-2), DateTime.Now, NetworkHealthPage.DemoMarks(DateTime.Now));
                 Settle(win);
                 shot("35-network-drops");
+                // The report under the charts (before and after, blips) runs past the tallest window: shoot the next screenful too.
+                var pageScroll = Find<System.Windows.Controls.ScrollViewer>(window.Window).FirstOrDefault(sv => sv.Content is FrameworkElement && sv.VerticalScrollBarVisibility == System.Windows.Controls.ScrollBarVisibility.Visible && sv.ViewportHeight > 200);
+                if (pageScroll != null && pageScroll.ExtentHeight > pageScroll.ViewportHeight + 8)
+                {
+                    pageScroll.ScrollToVerticalOffset(Math.Max(0, pageScroll.ViewportHeight - 300));
+                    Settle(win);
+                    shot("36-network-report-more");
+                    pageScroll.ScrollToHome();
+                }
                 win.Height = Height;
                 Settle(win);
             });

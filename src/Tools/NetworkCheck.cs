@@ -22,6 +22,11 @@ namespace TweakBench.Tools
         public string WebError;
         /// <summary>Adapter errors counted during the check (-1 = unknown).</summary>
         public long NewErrors = -1;
+        /// <summary>The first routers on the way to the internet (null = not traced).</summary>
+        public List<NetHop> Hops;
+        /// <summary>The internet (WAN) address the first router says it holds (UPnP); null = unknown, with the reason in RouterWanError.</summary>
+        public IPAddress RouterWan;
+        public string RouterWanError;
     }
 
     /// <summary>
@@ -55,7 +60,11 @@ namespace TweakBench.Tools
                 var gg = Task.Run(() => NetProbe.PingSeries(NetProbe.Google, "Google (8.8.8.8)", PingCount, PingIntervalMs, 1000, ct));
                 var dns = Task.Run(() => m.Path.Dns.Take(4).Select(s => NetProbe.QueryDns(s, NetProbe.DnsTestName, 3000)).ToList());
                 var web = Task.Run(() => { double ms; string err; string res = NetProbe.WebTest(8000, out ms, out err); m.WebMs = ms; m.WebError = err; return res; });
-                Task.WaitAll(new Task[] { router, cf, gg, dns, web });
+                var hops = Task.Run(() => NetProbe.TraceHops(NetProbe.Cloudflare, 5, 3, ct));
+                var wan = Task.Run(() => { string err; var addr = NetProbe.RouterWanAddress(m.Path.Gateway, 2500, out err); m.RouterWanError = err; return addr; });
+                Task.WaitAll(new Task[] { router, cf, gg, dns, web, hops, wan });
+                m.Hops = hops.Result;
+                m.RouterWan = wan.Result;
                 m.Router = router.Result; m.Cloudflare = cf.Result; m.Google = gg.Result; m.Dns = dns.Result; m.Web = web.Result;
                 if (m.Path.Wireless) m.Wifi = NetProbe.Wifi(m.Path.AdapterId, true) ?? m.Wifi;   // fresh signal after the pings
                 long errorsAfter = NetProbe.ErrorCount(m.Path.AdapterId);
@@ -108,6 +117,8 @@ namespace TweakBench.Tools
             bool internetUp = AnyAnswered(m.Cloudflare) || AnyAnswered(m.Google) || m.Web == "ok";
             var router = RouterCheck(m, internetUp);
             if (router != null) list.Add(router);
+            var nat = NatCheck(m);
+            if (nat != null) list.Add(nat);
             var internet = InternetCheck(m, internetUp);
             list.Add(internet);
             var dns = DnsCheck(m, internetUp);
@@ -279,6 +290,80 @@ namespace TweakBench.Tools
             return c;
         }
 
+        /// <summary>
+        /// Double NAT: two routers in the home that both translate addresses (typically the provider's modem-router plus your own router).
+        /// Seen as two or more private-address hops (10/8, 172.16/12, 192.168/16) that answer as fast as a device in the home.
+        /// </summary>
+        public static DiagCheck NatCheck(NetMeasurements m)
+        {
+            var hops = m.Hops;
+            if (hops == null || hops.Count == 0 || m.Path == null) return null;
+            var c = new DiagCheck(RouterArea, "Routers between this PC and the internet");
+            foreach (var h in hops)
+                c.Details.Add("Hop " + h.Ttl + ": " + (h.Address == null ? "no answer" : h.Address + " (" + AddressKind(h.Address) + "), " + NetProbe.Ms(h.Median)));
+            if (m.RouterWan != null) c.Details.Add("Your router's internet address (it says so over UPnP): " + m.RouterWan + " (" + AddressKind(m.RouterWan) + ")");
+            else if (!string.IsNullOrEmpty(m.RouterWanError)) c.Details.Add("Your router did not say which internet address it holds: " + m.RouterWanError + ".");
+            bool wanPrivate = m.RouterWan != null && NetProbe.IsPrivate(m.RouterWan);
+            bool wanPublic = m.RouterWan != null && !NetProbe.IsPrivate(m.RouterWan) && !NetProbe.IsCarrierNat(m.RouterWan);
+            if (hops.All(h => h.Address == null) && !wanPrivate) return c.Set(CheckStatus.Skipped, "The routers on the way did not answer, so double NAT could not be checked.");
+
+            var first = hops[0];
+            if (first.Address != null && !NetProbe.IsPrivate(first.Address) && !NetProbe.IsCarrierNat(first.Address))
+                return c.Set(CheckStatus.Good, "No router in your home translates addresses for this PC: the first router has a public address.");
+
+            // A device in the home answers within a few ms of the first router; the provider's network is further away.
+            double near = first.Address != null && !double.IsNaN(first.Median) ? first.Median : 2;
+            double limit = Math.Max(m.Path.Wireless ? 15 : 6, near + (m.Path.Wireless ? 10 : 4));
+            var local = new List<NetHop>();
+            foreach (var h in hops)
+            {
+                if (h.Address == null || !NetProbe.IsPrivate(h.Address) || h.Median > limit) break;
+                bool homeLike = h.Ttl == 1 || h.Address.ToString().StartsWith("192.168.") || h.Median <= near + 2;
+                if (!homeLike) break;
+                local.Add(h);
+            }
+            if (wanPublic && local.Count >= 2)
+            {
+                // A provider's gateway in IP passthrough still forwards (and shows up as a hop), but no longer translates addresses.
+                return c.Set(CheckStatus.Good, "No double NAT: your router holds the public address " + m.RouterWan + ". " + local[1].Address + " is the provider's gateway passing traffic through (IP passthrough or bridge mode).");
+            }
+            if (local.Count >= 2 || wanPrivate)
+            {
+                if (wanPrivate)
+                    c.Set(CheckStatus.Warning, "Double NAT: your router's own internet address is private (" + m.RouterWan + "), so another router in front of it translates addresses too.");
+                else
+                {
+                    c.Set(CheckStatus.Warning, "Probably double NAT: " + local.Count + " routers in your home answer like local devices (" + string.Join(", then ", local.Select(h => h.Address.ToString())) + ").");
+                    c.Advice.Add("If the provider's gateway is already in IP passthrough or bridge mode, it can still show up as a hop. Look at your router's internet (WAN) address in its app or settings: a public address means there is no double NAT. Turning on UPnP in the router lets this check read it.");
+                }
+                c.Advice.Add("Each router keeps its own table of open connections, so every connection is tracked twice and either table can overflow when many open at once (lots of browser tabs, downloads, games), which drops connections. Double NAT also breaks port forwarding and UPnP, and games report a strict or moderate NAT.");
+                c.Advice.Add("Fix it by letting only one device route: put the provider's modem or gateway in bridge mode (some gateways call it IP passthrough), so your own router gets the public address. Or, to keep the provider's gateway as the router, switch your own router to access point mode.");
+                c.Advice.Add("Afterwards, run this check again. Your router's internet address should then be public; the provider's gateway may still show up as hop 2 in passthrough mode, which is fine.");
+                return c;
+            }
+            var cgnat = hops.FirstOrDefault(h => h.Address != null && NetProbe.IsCarrierNat(h.Address));
+            if (cgnat != null)
+            {
+                c.Set(CheckStatus.Info, "One router in your home. Your provider shares one public address among many customers (carrier-grade NAT, " + cgnat.Address + ").");
+                c.Advice.Add("Carrier-grade NAT does not cause drops by itself, but port forwarding and hosting game servers will not work. Providers can often give you a public address on request.");
+                return c;
+            }
+            var second = hops.Count > 1 ? hops[1] : null;
+            if (second == null || second.Address == null)
+            {
+                c.Set(CheckStatus.Good, "One router found in your home. The next hop did not answer, so a second router cannot be ruled out completely.");
+                return c;
+            }
+            c.Set(CheckStatus.Good, "One router in your home translates addresses (no double NAT).");
+            if (NetProbe.IsPrivate(second.Address)) c.Details.Add("Hop 2 has a private address but answers like the provider's network, not like a device in your home.");
+            return c;
+        }
+
+        static string AddressKind(IPAddress a)
+        {
+            return NetProbe.IsPrivate(a) ? "private" : NetProbe.IsCarrierNat(a) ? "provider's shared address" : "public";
+        }
+
         static DiagCheck InternetCheck(NetMeasurements m, bool internetUp)
         {
             var c = new DiagCheck(Internet, "Internet");
@@ -369,6 +454,13 @@ namespace TweakBench.Tools
                 Google = Series("Google (8.8.8.8)", 40, 3, new double[] { 21, 22, 23, 66, 21, 22, 151, 21, 22, 24, 22, 21, 22, 21, 99, 22, 21, 21, 23, 22 }),
                 Dns = { new DnsResult { Server = "192.168.1.1", Answered = true, Rcode = 0, Ms = 24 } },
                 Web = "ok", WebMs = 64, NewErrors = 0,
+                Hops = new List<NetHop>
+                {
+                    new NetHop { Ttl = 1, Address = IPAddress.Parse("192.168.1.1"), Times = { 3, 4, 3 } },
+                    new NetHop { Ttl = 2, Address = IPAddress.Parse("192.168.0.1"), Times = { 4, 5, 4 } },
+                    new NetHop { Ttl = 3, Address = IPAddress.Parse("203.0.113.1"), Times = { 15, 16, 15 } },
+                },
+                RouterWan = IPAddress.Parse("192.168.0.23"),
             };
             var r = new DiagReport { Started = now.AddMinutes(-1), Took = TimeSpan.FromSeconds(14) };
             r.Checks.AddRange(Judge(m));

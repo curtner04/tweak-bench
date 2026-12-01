@@ -71,6 +71,8 @@ namespace TweakBench.Tools
     {
         public string TimeText = "";
         public int Samples, InternetOk, RouterTested, RouterOk, Blips;
+        /// <summary>Seconds lost in blips, and blips in which the router did not answer either (from 1.6.0; 0 in older logs).</summary>
+        public int BlipSeconds, BlipsLocal;
         public double InternetAvg, InternetMax, RouterAvg;
         /// <summary>Average Wi-Fi signal (dBm); 0 = not Wi-Fi or unknown.</summary>
         public int Signal;
@@ -119,7 +121,7 @@ namespace TweakBench.Tools
         // the minute being collected
         NetMinute minute;
         double minuteInternetSum, minuteRouterSum, minuteSignalSum;
-        int minuteSignalCount, minuteFailRun;
+        int minuteSignalCount, minuteFailRun, runRouterTested, runRouterOk;
 
         public string State
         {
@@ -322,10 +324,19 @@ namespace TweakBench.Tools
                 minute.InternetOk++;
                 minuteInternetSum += s.InternetMs;
                 minute.InternetMax = Math.Max(minute.InternetMax, s.InternetMs);
-                if (minuteFailRun > 0 && minuteFailRun < FailToStart) minute.Blips++;
-                minuteFailRun = 0;
+                if (minuteFailRun > 0 && minuteFailRun < FailToStart)
+                {
+                    minute.Blips++;
+                    minute.BlipSeconds += minuteFailRun;
+                    if (runRouterTested > 0 && runRouterOk == 0) minute.BlipsLocal++;
+                }
+                minuteFailRun = runRouterTested = runRouterOk = 0;
             }
-            else minuteFailRun++;
+            else
+            {
+                minuteFailRun++;
+                if (s.RouterTested) { runRouterTested++; if (!double.IsNaN(s.RouterMs)) runRouterOk++; }
+            }
             if (s.RouterTested)
             {
                 minute.RouterTested++;
@@ -821,6 +832,46 @@ namespace TweakBench.Tools
 
         static double MonitoredSeconds(List<NetMinute> minutes) { return minutes.Sum(m => (double)m.Samples); }
 
+        public static string PerHour(double count, double seconds)
+        {
+            double v = seconds <= 0 ? 0 : count * 3600 / seconds;
+            return v.ToString(v < 10 ? "0.#" : "0", CultureInfo.CurrentCulture);
+        }
+
+        /// <summary>
+        /// Blips: 1-2 seconds in which neither 1.1.1.1 nor 8.8.8.8 answered. Too short to count as drops, but calls, games and streams
+        /// stutter, and a line that blips a lot often drops too. Null when nothing was monitored.
+        /// </summary>
+        public static DiagCheck BlipCheck(List<NetMinute> minutes)
+        {
+            double monitored = MonitoredSeconds(minutes);
+            if (monitored < 600) return null;
+            var c = new DiagCheck(Area, "Short blips");
+            int blips = minutes.Sum(m => m.Blips);
+            if (blips == 0) return c.Set(CheckStatus.Good, "No short blips in " + Dur(monitored) + " of monitoring.");
+            double rate = blips * 3600 / monitored;
+            c.Set(rate >= 20 ? CheckStatus.Problem : rate >= 4 ? CheckStatus.Warning : CheckStatus.Info,
+                blips + " short blip(s), about " + PerHour(blips, monitored) + " an hour: 1 or 2 seconds in which the internet did not answer. Too short to count as drops, but calls, games and streams stutter.");
+            foreach (var day in minutes.Where(m => m.Blips > 0).GroupBy(m => m.Time.Date).OrderByDescending(g => g.Key).Take(7))
+            {
+                double secs = minutes.Where(m => m.Time.Date == day.Key).Sum(m => (double)m.Samples);
+                c.Details.Add(day.Key.ToString("ddd d MMM", CultureInfo.CurrentCulture) + ": " + day.Sum(m => m.Blips) + " (" + PerHour(day.Sum(m => m.Blips), secs) + " an hour)");
+            }
+            var busiest = minutes.Where(m => m.Blips > 0).GroupBy(m => m.Time.Hour).OrderByDescending(g => g.Sum(m => m.Blips)).First();
+            if (blips >= 10 && busiest.Sum(m => m.Blips) * 4 >= blips)
+                c.Details.Add("Most common between " + busiest.Key.ToString("00") + ":00 and " + ((busiest.Key + 1) % 24).ToString("00") + ":00");
+            var known = minutes.Where(m => m.BlipSeconds > 0).ToList();
+            int knownBlips = known.Sum(m => m.Blips), local = known.Sum(m => m.BlipsLocal);
+            if (knownBlips >= 3)
+            {
+                c.Details.Add("The router also missed during " + local + " of " + knownBlips);
+                if (local * 2 >= knownBlips) c.Advice.Add("The router stopped answering during most blips too, so they happen between this PC and the router: Wi-Fi signal or interference, the cable, or the router itself.");
+                else c.Advice.Add("The router kept answering during most blips, so they happen beyond it: at the modem or the provider. A line that blips a lot is often noisy; check the modem's cables (and splitters), restart it, and give the provider these times.");
+            }
+            if (rate < 4) c.Advice.Add("A few blips an hour are normal on many connections, and some providers drop the odd ping on purpose. Blips matter when they are frequent or when calls and games stutter at the same times.");
+            return c;
+        }
+
         /// <summary>One check summarising the monitor's record (for the network check and the page).</summary>
         public static DiagCheck Overview(List<NetDrop> all, List<NetMinute> minutes, DateTime from, DateTime to)
         {
@@ -846,6 +897,10 @@ namespace TweakBench.Tools
                 double down = drops.Sum(d => d.Seconds);
                 c.Details.Add("Monitored " + Dur(monitored) + "; online " + (100 * Math.Max(0, monitored - down) / monitored).ToString("0.00", CultureInfo.InvariantCulture) + "% of that time");
             }
+            int blips = minutes.Sum(m => m.Blips);
+            if (blips > 0 && monitored > 0) c.Details.Add(blips + " short blip(s) of 1 or 2 seconds, about " + PerHour(blips, monitored) + " an hour");
+            int samples = minutes.Sum(m => m.Samples), answered = minutes.Sum(m => m.InternetOk);
+            if (samples > 0) c.Details.Add("The internet answered " + (100.0 * answered / samples).ToString("0.00", CultureInfo.InvariantCulture) + "% of the monitor's tests (blips and drops included)");
             int slow = all.Count(d => d.Kind == NetDrop.KindSlow), dns = all.Count(d => d.Kind == NetDrop.KindDns);
             if (slow > 0) c.Details.Add(slow + " slow spell(s)");
             if (dns > 0) c.Details.Add(dns + " DNS failure(s)");
@@ -888,6 +943,8 @@ namespace TweakBench.Tools
             }
             else if (drops.Count > 0 && drops.Any(d => d.Activity != null))
                 r.Checks.Add(new DiagCheck(Area, "Drops after heavy network activity").Set(CheckStatus.Good, "None of the drops followed unusual network activity on this PC, so the apps here are not the likely cause."));
+            var blipCheck = BlipCheck(minutes);
+            if (blipCheck != null) r.Checks.Add(blipCheck);
             var slow = all.Where(d => d.Kind == NetDrop.KindSlow).ToList();
             if (slow.Count > 0)
             {
