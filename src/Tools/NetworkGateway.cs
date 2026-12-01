@@ -67,6 +67,15 @@ namespace TweakBench.Tools
                 g.Server = server ?? "";
                 g.Title = Title(home);
                 g.Brand = BrandWords(home + " " + g.Server + " " + g.Title);
+                // Many routers' home page is a bare shell that refreshes to the real one (TP-Link/Deco: /webpages/index.html).
+                string next = MetaRefresh(home);
+                string page2, srv2, loc2;
+                if (g.Brand.Length == 0 && next != null && Get(address, next, false, out page2, out srv2, out loc2, out err))
+                {
+                    g.PagesRead.Add(next);
+                    if (g.Title.Length == 0) g.Title = Title(page2);
+                    g.Brand = BrandWords(page2 + " " + srv2 + " " + next);
+                }
             }
             bool att = gotHome && (LooksAtt(home, g.Server, g.Title) || (location ?? "").IndexOf("/cgi-bin/", StringComparison.OrdinalIgnoreCase) >= 0 && location.EndsWith(".ha", StringComparison.OrdinalIgnoreCase));
             if (!att)
@@ -140,7 +149,20 @@ namespace TweakBench.Tools
         public static string BrandWords(string text)
         {
             string t = (text ?? "").ToLowerInvariant();
-            return string.Join(" ", Brands.Where(b => t.Contains(b)));
+            var words = Brands.Where(b => t.Contains(b)).ToList();
+            // TP-Link's web UI (Deco included) never names itself, but loads its own tpEncrypt.js.
+            if (t.Contains("tpencrypt") && !words.Contains("tp-link")) words.Add("tp-link");
+            return string.Join(" ", words);
+        }
+
+        /// <summary>The local path a meta-refresh home page sends the browser to, or null.</summary>
+        public static string MetaRefresh(string html)
+        {
+            var m = Regex.Match(html ?? "", @"<meta[^>]+http-equiv=[""']?refresh[""']?[^>]+content=[""']?\s*\d+\s*;\s*url=([^""'>\s]+)", RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
+            string url = m.Groups[1].Value;
+            if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase) || url.StartsWith("//")) return null;   // stays on the device
+            return url.StartsWith("/") ? url : "/" + url;
         }
 
         public static string Title(string html)

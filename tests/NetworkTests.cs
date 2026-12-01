@@ -47,6 +47,10 @@ namespace TweakBench.Tests
             t.Check(GatewayReader.NeedsLogin("<form><input type=\"password\" name=\"pw\"></form>"), "password field");
             t.Check(!GatewayReader.NeedsLogin("<table><tr><th>Model</th><td>X</td></tr></table>"), "a status page needs no login");
             t.Equal("deco tp-link", GatewayReader.BrandWords("Deco by TP-Link"), "brand words");
+            t.Equal("/webpages/index.html", GatewayReader.MetaRefresh("<meta http-equiv=\"refresh\" content=\"0; URL=/webpages/index.html\" />"), "meta refresh path");
+            t.Check(GatewayReader.MetaRefresh("<meta http-equiv=\"refresh\" content=\"0; URL=http://example.com/\">") == null, "refresh off the device is ignored");
+            t.Equal("tp-link", GatewayReader.BrandWords("<title>Opening...</title><script src=\"js/libs/tpEncrypt.js\"></script>"), "TP-Link web UI fingerprint");
+            t.Check(GatewayReader.WhereIsTheLog("Router tp-link").Contains("Deco app"), "TP-Link log hint");
             var fw = new GatewayInfo { Address = IPAddress.Parse("192.168.1.254") };
             GatewayReader.ApplyAtt(fw, "/cgi-bin/logs.ha", "<h2>Firewall Log</h2><table><tr><th>Time</th><th>Source</th><th>Reason</th></tr>"
                 + "<tr><td>2026-12-01 13:01:02</td><td>198.51.100.7</td><td>Unsolicited</td></tr><tr><td>2026-12-01 13:01:09</td><td>198.51.100.8</td><td>Unsolicited</td></tr><tr><td>2026-12-01 13:02:00</td><td>203.0.113.9</td><td>Invalid TCP flags</td></tr></table>");
