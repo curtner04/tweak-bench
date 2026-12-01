@@ -40,7 +40,21 @@ namespace TweakBench.Tools
         public string Brand = "";
         public string Error;
         public bool Answered { get { return Error == null || PagesRead.Count > 0; } }
-        public string Name { get { string n = (Manufacturer + " " + Model).Trim(); return n.Length > 0 ? n : Title.Length > 0 ? Title : "Router"; } }
+        public string Name
+        {
+            get
+            {
+                string n = (Manufacturer + " " + Model).Trim();
+                if (n.Length > 0) return n;
+                if (UsefulTitle) return Title;
+                if (Brand.Contains("deco")) return "TP-Link Deco";
+                if (Brand.Contains("tp-link")) return "TP-Link router";
+                return "Router";
+            }
+        }
+
+        /// <summary>False for placeholder titles ("Opening...", "Loading", "Index") that say nothing about the device.</summary>
+        public bool UsefulTitle { get { return Title.Trim().Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(Title.Trim(), @"^(opening|loading|redirect\w*|please wait|index|home|untitled)\W*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase); } }
     }
 
     /// <summary>
@@ -358,7 +372,7 @@ namespace TweakBench.Tools
                 if (g.Reader.Length == 0)
                 {
                     c.Set(CheckStatus.Info, "Tweak Bench cannot read this device's log without signing in. " + WhereIsTheLog(g.Name + " " + g.Title + " " + g.Server + " " + g.Brand));
-                    if (g.Title.Length > 0) c.Details.Add("Its page is titled \"" + g.Title + "\"" + (g.Server.Length > 0 ? " (server " + g.Server + ")" : ""));
+                    if (g.UsefulTitle) c.Details.Add("Its page is titled \"" + g.Title + "\"" + (g.Server.Length > 0 ? " (server " + g.Server + ")" : ""));
                     c.Advice.Add("In the log, look for restarts, \"link down\" or \"WAN down\", and DHCP renewals at the times of the drops in the drop report.");
                     continue;
                 }
