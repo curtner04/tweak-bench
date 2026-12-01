@@ -72,6 +72,8 @@ namespace TweakBench.Tools
         {
             progress = progress ?? ((s, p) => { });
             var r = new BloatResult();
+            // .NET Framework apps without a newer target may still offer only old TLS versions, which Cloudflare refuses.
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch (Exception) { }
             ServicePointManager.FindServicePoint(new Uri(UpUrl)).ConnectionLimit = Streams * 2 + 2;
 
             progress("Measuring the connection at rest (" + IdleSeconds + " seconds)", 5);
@@ -236,8 +238,12 @@ namespace TweakBench.Tools
     }
 
     /// <summary>What the connection burst test measured.</summary>
+    public sealed class BurstTarget { public int Ok, Failed; }
+
     public sealed class BurstResult
     {
+        public Dictionary<string, BurstTarget> ByTarget = new Dictionary<string, BurstTarget>();
+        public Dictionary<string, int> FailReasons = new Dictionary<string, int>();
         public int Wanted, TcpOk, TcpFailed, UdpSent, UdpAnswered;
         public List<double> ConnectMs = new List<double>();
         public PingStats RouterBefore, InternetBefore, RouterDuring, InternetDuring, InternetAfter;
@@ -248,7 +254,7 @@ namespace TweakBench.Tools
 
     /// <summary>
     /// Connection burst: opens many connections at once, like a browser restoring hundreds of tabs, and watches whether the router and the
-    /// internet keep answering. Each connection is a plain TCP connect to a public DNS provider's port 443 (no data sent), held 15 seconds;
+    /// internet keep answering. Each connection is a plain TCP connect to port 443 of a big site (no data sent), spread over a dozen sites, held 15 seconds;
     /// half as many single DNS questions from separate ports add UDP entries. Every one takes a slot in the router's connection (NAT) table.
     /// </summary>
     public static class BurstTest
@@ -256,7 +262,25 @@ namespace TweakBench.Tools
         public const string Area = "Connection burst";
         public const int BaselineSeconds = 5, RampSeconds = 5, HoldSeconds = 15, AfterSeconds = 5, PingMs = 250;
         public static readonly int[] Sizes = { 250, 500, 1000, 2000 };
-        static readonly IPAddress[] Targets = { IPAddress.Parse("1.1.1.1"), IPAddress.Parse("1.0.0.1"), IPAddress.Parse("8.8.8.8"), IPAddress.Parse("8.8.4.4"), IPAddress.Parse("9.9.9.9"), IPAddress.Parse("149.112.112.112") };
+        /// <summary>Big sites with many servers, so no single one sees many connections; looked up at test time. The DNS anycast addresses are a fallback.</summary>
+        static readonly string[] Hosts = { "www.google.com", "www.cloudflare.com", "www.microsoft.com", "www.amazon.com", "www.wikipedia.org", "github.com", "www.apple.com", "www.youtube.com", "www.bing.com", "www.netflix.com", "www.reddit.com", "www.akamai.com" };
+        static readonly IPAddress[] Fallback = { IPAddress.Parse("1.1.1.1"), IPAddress.Parse("1.0.0.1"), IPAddress.Parse("8.8.8.8"), IPAddress.Parse("8.8.4.4"), IPAddress.Parse("9.9.9.9"), IPAddress.Parse("149.112.112.112") };
+
+        static List<KeyValuePair<string, IPAddress>> Targets()
+        {
+            var list = new List<KeyValuePair<string, IPAddress>>();
+            foreach (string h in Hosts)
+            {
+                try
+                {
+                    var a = Dns.GetHostAddresses(h).FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork);
+                    if (a != null && !list.Any(kv => kv.Value.Equals(a))) list.Add(new KeyValuePair<string, IPAddress>(h, a));
+                }
+                catch (Exception) { }
+            }
+            if (list.Count < 4) foreach (var a in Fallback) list.Add(new KeyValuePair<string, IPAddress>(a.ToString(), a));
+            return list;
+        }
 
         public static BurstResult Run(int connections, Action<string, int> progress, CancellationToken ct)
         {
@@ -265,6 +289,7 @@ namespace TweakBench.Tools
             var path = NetProbe.ActivePath();
             if (path == null) { r.Error = "This PC is not connected to a network."; return r; }
             IPAddress gw = path.Gateway;
+            var targets = Targets();
 
             progress("Measuring the connection at rest (" + BaselineSeconds + " seconds)", 5);
             var rb = Task.Run(() => NetProbe.PingSeries(gw, "Router", BaselineSeconds * 1000 / PingMs, PingMs, 1000, ct));
@@ -288,15 +313,26 @@ namespace TweakBench.Tools
                     long due = (long)i * RampSeconds * 1000 / connections;
                     long wait = due - clock.ElapsedMilliseconds;
                     if (wait > 0) Thread.Sleep((int)wait);
-                    var target = Targets[i % Targets.Length];
+                    var target = targets[i % targets.Count];
                     var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
                     lock (sockets) sockets.Add(s);
                     var started = Stopwatch.StartNew();
-                    var t = Task.Factory.FromAsync(s.BeginConnect, s.EndConnect, (EndPoint)new IPEndPoint(target, 443), null);
+                    var t = Task.Factory.FromAsync(s.BeginConnect, s.EndConnect, (EndPoint)new IPEndPoint(target.Value, 443), null);
                     connects.Add(Task.WhenAny(t, Task.Delay(4000)).ContinueWith(w =>
                     {
                         bool ok = w.Result == t && t.Status == TaskStatus.RanToCompletion;
-                        lock (r) { if (ok) { r.TcpOk++; r.ConnectMs.Add(started.Elapsed.TotalMilliseconds); } else r.TcpFailed++; }
+                        string why = ok ? null : w.Result != t ? "timeout" : Reason(t.Exception);
+                        lock (r)
+                        {
+                            BurstTarget bt;
+                            if (!r.ByTarget.TryGetValue(target.Key, out bt)) r.ByTarget[target.Key] = bt = new BurstTarget();
+                            if (ok) { r.TcpOk++; bt.Ok++; r.ConnectMs.Add(started.Elapsed.TotalMilliseconds); }
+                            else
+                            {
+                                r.TcpFailed++; bt.Failed++;
+                                int n; r.FailReasons.TryGetValue(why, out n); r.FailReasons[why] = n + 1;
+                            }
+                        }
                         if (!ok) { try { s.Close(); } catch (Exception) { } }
                     }));
                     if (i % 2 == 0 && udps.Count < udpWanted)
@@ -360,14 +396,29 @@ namespace TweakBench.Tools
             c.Details.Add("Internet before: " + Line(r.InternetBefore) + "; during: " + Line(r.InternetDuring) + (r.InternetAfter != null ? "; after: " + Line(r.InternetAfter) : ""));
             if (r.RouterDuring != null && r.RouterDuring.Sent > 0 && !routerSilentBefore) c.Details.Add("Router during: " + Line(r.RouterDuring));
 
-            if (lost || failed || afterBad)
+            if (r.FailReasons.Count > 0) c.Details.Add("Failed connections: " + string.Join(", ", r.FailReasons.OrderByDescending(kv => kv.Value).Select(kv => kv.Value + " " + kv.Key)));
+            var failing = r.ByTarget.Where(kv => kv.Value.Failed > 0).ToList();
+            if (failing.Count > 0) c.Details.Add("By site: " + string.Join(", ", r.ByTarget.OrderByDescending(kv => kv.Value.Failed).Select(kv => kv.Key + " " + kv.Value.Failed + "/" + (kv.Value.Ok + kv.Value.Failed) + " failed")));
+            // Failures at only some sites, while others took every connection, point to those sites limiting one address, not your network.
+            int cleanSites = r.ByTarget.Count(kv => kv.Value.Failed == 0 && kv.Value.Ok > 0);
+            bool sitesLimited = failed && !lost && !afterBad && r.ByTarget.Count >= 4 && cleanSites * 2 >= r.ByTarget.Count;
+
+            if (sitesLimited)
+            {
+                c.Set(CheckStatus.Info, "Mostly fine: " + Math.Round(failPct) + "% of the connections failed, but only at " + failing.Count + " of " + r.ByTarget.Count + " sites, and the internet kept answering. Those sites probably limit how many connections one address may open at once.");
+            }
+            else if (lost || failed || afterBad)
             {
                 string what = failed && lost ? Math.Round(failPct) + "% of the connections failed and " + Math.Round(lossDuring) + "% of internet pings were lost" :
                     failed ? Math.Round(failPct) + "% of the connections failed" : lost ? Math.Round(lossDuring) + "% of internet pings were lost" : "the internet stopped answering afterwards";
                 bool routerToo = !routerSilentBefore && routerLoss >= Math.Max(5, lossDuring / 2);
-                c.Set(CheckStatus.Problem, "Your connection struggled: " + what + " when " + r.Wanted + " connections opened at once" + (routerToo ? ", and the router itself stopped answering." : ", while the router kept answering."));
-                c.Advice.Add(routerToo ? "The router could not keep up: its connection (NAT) table filled up or its processor maxed out. Update its firmware; if that does not help, a router with more memory handles this better."
-                    : "The router kept answering, so the limit is past it: the provider's modem or gateway (its own connection table, especially in double NAT), or a limit at the provider. Make sure only one device translates addresses (bridge mode or IP passthrough), and update the gateway.");
+                c.Set(CheckStatus.Problem, "Your connection struggled: " + what + " when " + r.Wanted + " connections opened at once" + (routerToo ? ", and the router itself stopped answering." : "."));
+                if (routerToo) c.Advice.Add("The router could not keep up: its connection (NAT) table filled up or its processor maxed out. Update its firmware; if that does not help, a router with more memory handles this better.");
+                else
+                {
+                    c.Advice.Add("The router kept answering pings, so it did not freeze, but its connection table, the provider gateway's, or a flood protection setting can still turn new connections away. Check the router's connection table size and any \"SYN flood\" or \"DoS protection\" setting, and update its firmware.");
+                    c.Advice.Add("If two devices translate addresses (Check my network says whether there is double NAT), each one's table must hold every connection: bridge mode or IP passthrough on the provider's gateway fixes that.");
+                }
                 c.Advice.Add("This is what happens when a browser opens or reloads hundreds of tabs at once. Until it is fixed, open tabs in smaller batches or let the browser load restored tabs only when clicked.");
                 if (afterBad) c.Details.Add("The internet was still not answering after the connections closed: the device may have restarted or needed time to recover.");
             }
@@ -379,6 +430,21 @@ namespace TweakBench.Tools
             else c.Set(CheckStatus.Good, "Handled " + r.Wanted + " new connections in " + r.OpenSeconds.ToString("0", CultureInfo.InvariantCulture) + " seconds without losses or slowdowns.");
             if (r.Cancelled) c.Details.Add("Stopped early.");
             return list;
+        }
+
+        static string Reason(AggregateException ex)
+        {
+            var se = ex == null ? null : ex.InnerExceptions.OfType<SocketException>().FirstOrDefault();
+            if (se == null) return "error";
+            switch (se.SocketErrorCode)
+            {
+                case SocketError.ConnectionRefused: return "refused";
+                case SocketError.ConnectionReset: return "reset";
+                case SocketError.TimedOut: return "timeout";
+                case SocketError.NoBufferSpaceAvailable: case SocketError.TooManyOpenSockets: case SocketError.AddressAlreadyInUse: return "out of local ports";
+                case SocketError.NetworkUnreachable: case SocketError.HostUnreachable: return "unreachable";
+                default: return se.SocketErrorCode.ToString();
+            }
         }
 
         static string Line(PingStats s)

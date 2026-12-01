@@ -57,6 +57,7 @@ namespace TweakBench.Tools
                 var warn = Checks.Where(c => c.Status == CheckStatus.Warning).Select(c => c.Area).Distinct().Where(a => !bad.Contains(a)).ToList();
                 if (bad.Count > 0) return "Problems found: " + Diagnostics.Join(bad) + (warn.Count > 0 ? ". Worth a look: " + Diagnostics.Join(warn) : "") + ".";
                 if (warn.Count > 0) return "No clear failures. Worth a look: " + Diagnostics.Join(warn) + ".";
+                if (Checks.Count > 0 && Checks.All(c => c.Status == CheckStatus.Skipped)) return "Nothing could be tested: " + Checks[0].Summary;
                 return "Everything checked looks healthy.";
             }
         }
