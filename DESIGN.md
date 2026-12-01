@@ -335,6 +335,13 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
   now) against one as long before it (at least a day, stopping at the previous mark), per monitored hour: drops a day, blips an hour,
   online %, typical internet time. Under an hour of monitoring on either side = too early; a third fewer = better, half again more
   = worse. The 3 newest marks are compared in the drop report right after the overview, and drawn as dashed lines on the chart.
+- **Stress tests** (`NetworkLoad.cs`, the only parts that send real traffic, and only on a click): `BloatTest` pings 1.1.1.1 every
+  200 ms idle (5 s), then during 4 parallel downloads (`speed.cloudflare.com/__down`) and 4 chunked uploads (`__up`) of 10 s each;
+  grade by the median increase (A+ < 5 ms, A < 30, B < 60, C < 200, D < 400, F). `BurstTest` opens N TCP connections (plain connect,
+  no data) to port 443 of 1.1.1.1, 1.0.0.1, 8.8.8.8, 8.8.4.4, 9.9.9.9 and 149.112.112.112 spread over 5 s, plus N/2 one-off DNS
+  queries from separate UDP ports, holds them 15 s while pinging the router and 1.1.1.1 every 250 ms, then pings 5 s more. Problem
+  when >= 5% of connects fail, internet loss rises to >= 5%, or the internet is gone afterwards; the router's own loss says whether
+  the router or what is past it gave up. `Judge` for both is pure.
 - **Page**: toolbar (Check my network, Stop, Copy report, Choose DNS… = Network page), the monitor card (switch, live status from
   `status.json` every 2 s, report range, Show drop report, Mark a change…, Open log folder) and results drawn by `DiagnosticsPage.RenderChecks`.
 
