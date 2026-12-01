@@ -326,6 +326,12 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
   search answered by the gateway, device description, `GetExternalIPAddress` on WANIPConnection/WANPPPConnection; read-only). A
   public WAN address overrides the hops (a gateway in IP passthrough still shows up as hop 2: Good); a private one confirms double
   NAT; without UPnP the hops alone give "Probably double NAT" with a passthrough caveat. The demo shows a confirmed double NAT.
+- **Gateway status** (`NetworkGateway.cs`): `GatewayReader.Targets` = the default gateway plus a private hop 2 (a provider gateway
+  behind the router). Each gets HTTP GETs only, no sign-in, 3 s timeout: `/`, and for AT&T-looking pages (`.ha` links, BGW/5268AC/NVG)
+  `/cgi-bin/sysinfo.ha`, `broadbandstatistics.ha`, `nattable.ha`, `logs.ha`, `eventlog.ha`. Parsing is generic and pure: table rows,
+  two-cell label/value pairs, "sessions in use/available", sessions per address, log rows with a date cell classified by words
+  (restart, line, address, wifi). `Judge`: table >= 80% full or 3+ line events = Warning; restarted within a day or 2+ restarts = Info.
+  Unknown makes get `WhereIsTheLog` by words in the title/server.
 - **Blips**: `DropDetector` counts 1-2 s internet losses per minute (`Blips`), the seconds lost (`BlipSeconds`) and blips in which the
   router missed too (`BlipsLocal`, so local vs beyond). `NetMonitorReport.BlipCheck` rates them per monitored hour (>= 4 Warning,
   >= 20 Problem, needs 10 minutes), per day and by hour, and the overview gives the share of tests answered. The overview chart has

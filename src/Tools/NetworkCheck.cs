@@ -27,6 +27,8 @@ namespace TweakBench.Tools
         /// <summary>The internet (WAN) address the first router says it holds (UPnP); null = unknown, with the reason in RouterWanError.</summary>
         public IPAddress RouterWan;
         public string RouterWanError;
+        /// <summary>What the router and a provider gateway behind it said on their status pages (null = not read).</summary>
+        public List<GatewayInfo> Gateways;
     }
 
     /// <summary>
@@ -65,6 +67,14 @@ namespace TweakBench.Tools
                 Task.WaitAll(new Task[] { router, cf, gg, dns, web, hops, wan });
                 m.Hops = hops.Result;
                 m.RouterWan = wan.Result;
+                if (!ct.IsCancellationRequested)
+                {
+                    progress("Reading the router's status pages", 70);
+                    var targets = GatewayReader.Targets(m.Path, m.Hops);
+                    var reads = targets.Select(t => Task.Run(() => GatewayReader.Read(t))).ToArray();
+                    try { Task.WaitAll(reads, 20000); } catch (Exception) { }
+                    m.Gateways = reads.Where(t => t.Status == TaskStatus.RanToCompletion).Select(t => t.Result).ToList();
+                }
                 m.Router = router.Result; m.Cloudflare = cf.Result; m.Google = gg.Result; m.Dns = dns.Result; m.Web = web.Result;
                 if (m.Path.Wireless) m.Wifi = NetProbe.Wifi(m.Path.AdapterId, true) ?? m.Wifi;   // fresh signal after the pings
                 long errorsAfter = NetProbe.ErrorCount(m.Path.AdapterId);
@@ -119,6 +129,7 @@ namespace TweakBench.Tools
             if (router != null) list.Add(router);
             var nat = NatCheck(m);
             if (nat != null) list.Add(nat);
+            if (m.Gateways != null) list.AddRange(GatewayReader.Judge(m.Gateways, DateTime.Now));
             var internet = InternetCheck(m, internetUp);
             list.Add(internet);
             var dns = DnsCheck(m, internetUp);
@@ -461,6 +472,21 @@ namespace TweakBench.Tools
                     new NetHop { Ttl = 3, Address = IPAddress.Parse("203.0.113.1"), Times = { 15, 16, 15 } },
                 },
                 RouterWan = IPAddress.Parse("192.168.0.23"),
+                Gateways = new List<GatewayInfo>
+                {
+                    new GatewayInfo { Address = IPAddress.Parse("192.168.1.1"), Title = "Deco", PagesRead = { "/" } },
+                    new GatewayInfo
+                    {
+                        Address = IPAddress.Parse("192.168.0.1"), Reader = "att", Manufacturer = "HUMAX", Model = "BGW320-505", Firmware = "6.30.5", Uptime = "0 days 03:12:40",
+                        NatUsed = 7311, NatMax = 8192, NatByHost = { new KeyValuePair<string, int>("192.168.0.23", 7280) }, PagesRead = { "/", "/cgi-bin/sysinfo.ha", "/cgi-bin/nattable.ha", "/cgi-bin/logs.ha" },
+                        Events =
+                        {
+                            new GatewayEvent { When = "2026-11-30 21:04:11", Text = "Broadband link down", Kind = "line" },
+                            new GatewayEvent { When = "2026-11-30 21:04:52", Text = "Broadband link up", Kind = "line" },
+                            new GatewayEvent { When = "2026-12-01 08:15:02", Text = "System reboot (power on)", Kind = "restart" },
+                        },
+                    },
+                },
             };
             var r = new DiagReport { Started = now.AddMinutes(-1), Took = TimeSpan.FromSeconds(14) };
             r.Checks.AddRange(Judge(m));

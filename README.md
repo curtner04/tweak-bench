@@ -85,6 +85,8 @@ Drive wear and temperature need administrator rights. Command line: `"Tweak Benc
 - **Double NAT**: the check also traces the first routers on the way and warns when two routers in your home both translate
   addresses (for example the provider's gateway plus your own router), which doubles the connection tables that can overflow and
   breaks port forwarding. It explains bridge mode / IP passthrough.
+- **Gateway status**: the check also reads the router's (and a provider gateway's) status pages without signing in. AT&T gateways
+  give their model, restarts, connection table use and event log; for other makes it says where their log is.
 - **Short blips**: losses of 1 or 2 seconds are too short to be drops, but the monitor counts them, per hour and day, notes whether
   the router missed too, and charts them.
 - **Notifications** (tick them on the monitor card): when the connection drops for 10 seconds and when it is back, and for patterns
