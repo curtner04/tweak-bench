@@ -322,11 +322,14 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
   1..5, 3 tries each). Two or more leading private hops (10/8, 172.16/12, 192.168/16) that answer like a device in the home (within
   max(6 ms, hop 1 + 4 ms) on cable, max(15, hop 1 + 10) on Wi-Fi; a 10/172 hop must also be within hop 1 + 2 ms) = double NAT
   (Warning; "probably" unless the extra hops are 192.168). A 100.64/10 hop = carrier-grade NAT (Info). A far private hop is the
-  provider's network (Good). The demo hops show double NAT.
+  provider's network (Good). The check also asks the router for its own WAN address over UPnP (`NetProbe.RouterWanAddress`: SSDP
+  search answered by the gateway, device description, `GetExternalIPAddress` on WANIPConnection/WANPPPConnection; read-only). A
+  public WAN address overrides the hops (a gateway in IP passthrough still shows up as hop 2: Good); a private one confirms double
+  NAT; without UPnP the hops alone give "Probably double NAT" with a passthrough caveat. The demo shows a confirmed double NAT.
 - **Blips**: `DropDetector` counts 1-2 s internet losses per minute (`Blips`), the seconds lost (`BlipSeconds`) and blips in which the
   router missed too (`BlipsLocal`, so local vs beyond). `NetMonitorReport.BlipCheck` rates them per monitored hour (>= 4 Warning,
   >= 20 Problem, needs 10 minutes), per day and by hour, and the overview gives the share of tests answered. The overview chart has
-  a blips lane (status colour `Warn`).
+  a blips lane (in the drop colour `Bad`, so it never looks like an app's series).
 - **Before and after** (`NetworkChanges.cs`): `marks.jsonl` holds the user's changes (time, text up to 80 characters), added on the
   page (Mark a change…) or with `--network-mark`. `NetCompare.Compare` (pure) measures the stretch after a mark (to the next mark or
   now) against one as long before it (at least a day, stopping at the previous mark), per monitored hour: drops a day, blips an hour,

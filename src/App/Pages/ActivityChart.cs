@@ -158,7 +158,7 @@ namespace TweakBench.App
             double slot = plotWidth / buckets.Count;
             double gap = slot >= 6 ? 2 : slot >= 3 ? 1 : 0;
 
-            // Short blips per bar (one series: the title names it). Warn is the status colour: a blip is a small fault.
+            // Short blips per bar (one series: the title names it), in the drop colour: a blip is a drop too short to count.
             if (showBlips)
             {
                 int maxBlips = Math.Max(3, buckets.Max(b => b.Blips));
@@ -172,7 +172,7 @@ namespace TweakBench.App
                     if (!b.HasData || b.Blips <= 0) continue;
                     double h = Math.Max(2, BlipHeight * b.Blips / maxBlips), w = Math.Max(1, slot - gap);
                     var r = new Rectangle { Width = w, Height = h, IsHitTestVisible = false, RadiusX = w >= 6 ? 2 : 0, RadiusY = w >= 6 ? 2 : 0 };
-                    Ui.Ref(r, Shape.FillProperty, "Warn");
+                    Ui.Ref(r, Shape.FillProperty, "Bad");
                     Canvas.SetLeft(r, X(b.Start) + gap / 2); Canvas.SetTop(r, blipBottom - h);
                     canvas.Children.Add(r);
                 }

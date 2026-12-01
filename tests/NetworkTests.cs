@@ -37,8 +37,19 @@ namespace TweakBench.Tests
             var m = new NetMeasurements { Path = path, Hops = new List<NetHop> { Hop(1, "192.168.1.1", 0.5, 0.6), Hop(2, "192.168.1.254", 0.9, 1), Hop(3, "203.0.113.1", 4, 5) } };
             var c = NetworkCheck.NatCheck(m);
             t.Equal(CheckStatus.Warning, c.Status, "two home routers: double NAT");
-            t.Check(c.Summary.StartsWith("Double NAT"), "192.168 second hop is certain: " + c.Summary);
+            t.Check(c.Summary.StartsWith("Probably double NAT"), "without the router's own address it is probable: " + c.Summary);
             t.Check(c.Advice.Any(a => a.Contains("bridge mode")), "bridge mode advice");
+            t.Check(c.Advice.Any(a => a.Contains("passthrough") && a.Contains("still show up")), "passthrough caveat");
+            m.RouterWan = IPAddress.Parse("45.30.1.2");
+            var pass = NetworkCheck.NatCheck(m);
+            t.Equal(CheckStatus.Good, pass.Status, "router holds a public address: passthrough, not double NAT (" + pass.Summary + ")");
+            t.Check(pass.Summary.Contains("192.168.1.254") && pass.Summary.Contains("passthrough"), "names the gateway");
+            m.RouterWan = IPAddress.Parse("192.168.1.104");
+            var sure = NetworkCheck.NatCheck(m);
+            t.Check(sure.Status == CheckStatus.Warning && sure.Summary.StartsWith("Double NAT"), "router's own address private: certain");
+            m.Hops = new List<NetHop> { Hop(1, "192.168.1.1", 0.5), Hop(2, null), Hop(3, null) };
+            t.Equal(CheckStatus.Warning, NetworkCheck.NatCheck(m).Status, "private WAN address alone is enough");
+            m.RouterWan = null;
 
             m.Hops = new List<NetHop> { Hop(1, "192.168.1.1", 0.5), Hop(2, "203.0.113.1", 3, 4) };
             t.Equal(CheckStatus.Good, NetworkCheck.NatCheck(m).Status, "one router, then the provider");
@@ -60,6 +71,16 @@ namespace TweakBench.Tests
             t.Equal(CheckStatus.Skipped, NetworkCheck.NatCheck(m).Status, "nothing answered");
             m.Hops = null;
             t.Check(NetworkCheck.NatCheck(m) == null, "not traced: no check");
+            t.Equal("http://192.168.68.1:1900/igd.xml", NetProbe.SsdpLocation("HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=120\r\nLocation: http://192.168.68.1:1900/igd.xml\r\nST: x\r\n\r\n"), "SSDP location");
+            t.Check(NetProbe.SsdpLocation("HTTP/1.1 200 OK\r\nST: x\r\n") == null, "no location");
+            string desc = "<root><device><serviceList><service><serviceType>urn:schemas-upnp-org:service:Layer3Forwarding:1</serviceType><controlURL>/l3</controlURL></service>"
+                + "<service>\n <serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>\n <controlURL>/ctl/IPConn</controlURL></service></serviceList></device></root>";
+            var svcs = NetProbe.UpnpWanServices(desc, "http://192.168.68.1:1900/igd.xml");
+            t.Equal(1, svcs.Count, "one WAN service");
+            t.Equal("http://192.168.68.1:1900/ctl/IPConn", svcs[0].Item2, "control URL made absolute");
+            t.Equal("http://192.168.68.1:5000/c", NetProbe.UpnpWanServices("<URLBase>http://192.168.68.1:5000/</URLBase><service><serviceType>urn:schemas-upnp-org:service:WANPPPConnection:1</serviceType><controlURL>c</controlURL></service>", "http://192.168.68.1:1900/x.xml")[0].Item2, "URLBase respected");
+            t.Equal("45.30.1.2", NetProbe.UpnpExternalAddress("<s:Envelope><s:Body><u:GetExternalIPAddressResponse><NewExternalIPAddress>45.30.1.2</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>").ToString(), "external address read");
+            t.Check(NetProbe.UpnpExternalAddress("<NewExternalIPAddress>0.0.0.0</NewExternalIPAddress>") == null, "0.0.0.0 is no address");
             t.Check(NetProbe.IsPrivate(IPAddress.Parse("172.31.0.1")) && !NetProbe.IsPrivate(IPAddress.Parse("172.32.0.1")), "172.16/12 edges");
             t.Check(NetProbe.IsCarrierNat(IPAddress.Parse("100.127.255.1")) && !NetProbe.IsCarrierNat(IPAddress.Parse("100.128.0.1")), "100.64/10 edges");
         }

@@ -24,6 +24,9 @@ namespace TweakBench.Tools
         public long NewErrors = -1;
         /// <summary>The first routers on the way to the internet (null = not traced).</summary>
         public List<NetHop> Hops;
+        /// <summary>The internet (WAN) address the first router says it holds (UPnP); null = unknown, with the reason in RouterWanError.</summary>
+        public IPAddress RouterWan;
+        public string RouterWanError;
     }
 
     /// <summary>
@@ -58,8 +61,10 @@ namespace TweakBench.Tools
                 var dns = Task.Run(() => m.Path.Dns.Take(4).Select(s => NetProbe.QueryDns(s, NetProbe.DnsTestName, 3000)).ToList());
                 var web = Task.Run(() => { double ms; string err; string res = NetProbe.WebTest(8000, out ms, out err); m.WebMs = ms; m.WebError = err; return res; });
                 var hops = Task.Run(() => NetProbe.TraceHops(NetProbe.Cloudflare, 5, 3, ct));
-                Task.WaitAll(new Task[] { router, cf, gg, dns, web, hops });
+                var wan = Task.Run(() => { string err; var addr = NetProbe.RouterWanAddress(m.Path.Gateway, 2500, out err); m.RouterWanError = err; return addr; });
+                Task.WaitAll(new Task[] { router, cf, gg, dns, web, hops, wan });
                 m.Hops = hops.Result;
+                m.RouterWan = wan.Result;
                 m.Router = router.Result; m.Cloudflare = cf.Result; m.Google = gg.Result; m.Dns = dns.Result; m.Web = web.Result;
                 if (m.Path.Wireless) m.Wifi = NetProbe.Wifi(m.Path.AdapterId, true) ?? m.Wifi;   // fresh signal after the pings
                 long errorsAfter = NetProbe.ErrorCount(m.Path.AdapterId);
@@ -296,7 +301,11 @@ namespace TweakBench.Tools
             var c = new DiagCheck(RouterArea, "Routers between this PC and the internet");
             foreach (var h in hops)
                 c.Details.Add("Hop " + h.Ttl + ": " + (h.Address == null ? "no answer" : h.Address + " (" + AddressKind(h.Address) + "), " + NetProbe.Ms(h.Median)));
-            if (hops.All(h => h.Address == null)) return c.Set(CheckStatus.Skipped, "The routers on the way did not answer, so double NAT could not be checked.");
+            if (m.RouterWan != null) c.Details.Add("Your router's internet address (it says so over UPnP): " + m.RouterWan + " (" + AddressKind(m.RouterWan) + ")");
+            else if (!string.IsNullOrEmpty(m.RouterWanError)) c.Details.Add("Your router did not say which internet address it holds: " + m.RouterWanError + ".");
+            bool wanPrivate = m.RouterWan != null && NetProbe.IsPrivate(m.RouterWan);
+            bool wanPublic = m.RouterWan != null && !NetProbe.IsPrivate(m.RouterWan) && !NetProbe.IsCarrierNat(m.RouterWan);
+            if (hops.All(h => h.Address == null) && !wanPrivate) return c.Set(CheckStatus.Skipped, "The routers on the way did not answer, so double NAT could not be checked.");
 
             var first = hops[0];
             if (first.Address != null && !NetProbe.IsPrivate(first.Address) && !NetProbe.IsCarrierNat(first.Address))
@@ -313,13 +322,23 @@ namespace TweakBench.Tools
                 if (!homeLike) break;
                 local.Add(h);
             }
-            if (local.Count >= 2)
+            if (wanPublic && local.Count >= 2)
             {
-                bool sure = local.Skip(1).All(h => h.Address.ToString().StartsWith("192.168."));
-                c.Set(CheckStatus.Warning, (sure ? "Double NAT: " : "Probably double NAT: ") + local.Count + " routers in your home each translate addresses (" + string.Join(", then ", local.Select(h => h.Address.ToString())) + ").");
+                // A provider's gateway in IP passthrough still forwards (and shows up as a hop), but no longer translates addresses.
+                return c.Set(CheckStatus.Good, "No double NAT: your router holds the public address " + m.RouterWan + ". " + local[1].Address + " is the provider's gateway passing traffic through (IP passthrough or bridge mode).");
+            }
+            if (local.Count >= 2 || wanPrivate)
+            {
+                if (wanPrivate)
+                    c.Set(CheckStatus.Warning, "Double NAT: your router's own internet address is private (" + m.RouterWan + "), so another router in front of it translates addresses too.");
+                else
+                {
+                    c.Set(CheckStatus.Warning, "Probably double NAT: " + local.Count + " routers in your home answer like local devices (" + string.Join(", then ", local.Select(h => h.Address.ToString())) + ").");
+                    c.Advice.Add("If the provider's gateway is already in IP passthrough or bridge mode, it can still show up as a hop. Look at your router's internet (WAN) address in its app or settings: a public address means there is no double NAT. Turning on UPnP in the router lets this check read it.");
+                }
                 c.Advice.Add("Each router keeps its own table of open connections, so every connection is tracked twice and either table can overflow when many open at once (lots of browser tabs, downloads, games), which drops connections. Double NAT also breaks port forwarding and UPnP, and games report a strict or moderate NAT.");
                 c.Advice.Add("Fix it by letting only one device route: put the provider's modem or gateway in bridge mode (some gateways call it IP passthrough), so your own router gets the public address. Or, to keep the provider's gateway as the router, switch your own router to access point mode.");
-                c.Advice.Add("Afterwards, run this check again: hop 2 should then be outside your home (a public address, or the provider's network a few ms away).");
+                c.Advice.Add("Afterwards, run this check again. Your router's internet address should then be public; the provider's gateway may still show up as hop 2 in passthrough mode, which is fine.");
                 return c;
             }
             var cgnat = hops.FirstOrDefault(h => h.Address != null && NetProbe.IsCarrierNat(h.Address));
@@ -441,6 +460,7 @@ namespace TweakBench.Tools
                     new NetHop { Ttl = 2, Address = IPAddress.Parse("192.168.0.1"), Times = { 4, 5, 4 } },
                     new NetHop { Ttl = 3, Address = IPAddress.Parse("203.0.113.1"), Times = { 15, 16, 15 } },
                 },
+                RouterWan = IPAddress.Parse("192.168.0.23"),
             };
             var r = new DiagReport { Started = now.AddMinutes(-1), Took = TimeSpan.FromSeconds(14) };
             r.Checks.AddRange(Judge(m));

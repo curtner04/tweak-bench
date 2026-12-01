@@ -141,6 +141,8 @@ namespace TweakBench.App
                 var demoMinutes = NetworkHealthPage.DemoMinutes(DateTime.Now);
                 window.Pages.OfType<NetworkHealthPage>().First().ShowReport(NetworkHealthPage.DemoReport(demoDrops, demoMinutes, DateTime.Now.AddDays(-7), DateTime.Now), demoDrops, demoMinutes, DateTime.Now.AddHours(-2), DateTime.Now, NetworkHealthPage.DemoMarks(DateTime.Now));
                 Settle(win);
+                double more = ContentOverflow(window);
+                if (more > 8) { win.Height = Math.Min(8000, win.Height + more + 10); Settle(win); }
                 shot("35-network-drops");
                 win.Height = Height;
                 Settle(win);
