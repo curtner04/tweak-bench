@@ -87,6 +87,8 @@ Drive wear and temperature need administrator rights. Command line: `"Tweak Benc
   breaks port forwarding. It explains bridge mode / IP passthrough.
 - **Short blips**: losses of 1 or 2 seconds are too short to be drops, but the monitor counts them, per hour and day, notes whether
   the router missed too, and charts them.
+- **Notifications** (tick them on the monitor card): when the connection drops for 10 seconds and when it is back, and for patterns
+  (repeated drops, frequent blips, a drop right after heavy activity). They pause by themselves when the connection keeps flapping.
 - **Stress tests**: **Bufferbloat test** (about 25 seconds, a few hundred MB from Cloudflare's speed test) grades how much the
   connection slows down when a download or upload fills it. **Connection burst test** opens hundreds of connections at once, like a
   browser restoring many tabs, and shows whether the router or the line beyond it gives up.
