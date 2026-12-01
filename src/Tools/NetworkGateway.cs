@@ -29,6 +29,15 @@ namespace TweakBench.Tools
         public Dictionary<string, string> Line = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public List<GatewayEvent> Events = new List<GatewayEvent>();
         public List<string> PagesRead = new List<string>();
+        /// <summary>Pages that answered with a sign-in (access code) request.</summary>
+        public List<string> NeedsLogin = new List<string>();
+        /// <summary>The gateway's firewall log, counted by reason (AT&amp;T logs.ha), and how many entries it held.</summary>
+        public Dictionary<string, int> Firewall = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public int FirewallEntries;
+        /// <summary>IP passthrough and cascaded-router status, as the gateway reports it.</summary>
+        public Dictionary<string, string> Passthrough = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Make words found in its pages (deco, netgear...), for where-is-the-log hints.</summary>
+        public string Brand = "";
         public string Error;
         public bool Answered { get { return Error == null || PagesRead.Count > 0; } }
         public string Name { get { string n = (Manufacturer + " " + Model).Trim(); return n.Length > 0 ? n : Title.Length > 0 ? Title : "Router"; } }
@@ -42,25 +51,39 @@ namespace TweakBench.Tools
     public static class GatewayReader
     {
         public const string Area = "Gateway";
-        const int TimeoutMs = 3000;
-        static readonly string[] AttPages = { "/cgi-bin/sysinfo.ha", "/cgi-bin/broadbandstatistics.ha", "/cgi-bin/nattable.ha", "/cgi-bin/logs.ha", "/cgi-bin/eventlog.ha" };
+        const int TimeoutMs = 8000;
+        static readonly string[] AttPages = { "/cgi-bin/sysinfo.ha", "/cgi-bin/broadbandstatistics.ha", "/cgi-bin/fiberstat.ha", "/cgi-bin/lanstatistics.ha", "/cgi-bin/nattable.ha", "/cgi-bin/logs.ha" };
+        static readonly string[] Brands = { "deco", "tp-link", "netgear", "orbi", "nighthawk", "asus", "eero", "nest wifi", "google wifi", "xfinity", "technicolor", "verizon", "fios", "unifi", "ubiquiti", "sagemcom", "spectrum", "arris", "surfboard", "motorola", "fritz", "linksys", "velop", "openwrt", "luci" };
 
         public static GatewayInfo Read(IPAddress address)
         {
             var g = new GatewayInfo { Address = address };
-            string home;
-            string server;
-            if (!Get(address, "/", out home, out server, out g.Error)) return g;
-            g.PagesRead.Add("/");
-            g.Server = server ?? "";
-            g.Title = Title(home);
-            if (LooksAtt(home, g.Server, g.Title))
+            string home, server, location, err;
+            // The home page is not followed when it redirects: AT&T gateways send "/" to a page that can take 20 seconds.
+            bool gotHome = Get(address, "/", false, out home, out server, out location, out g.Error);
+            if (gotHome)
+            {
+                g.PagesRead.Add("/");
+                g.Server = server ?? "";
+                g.Title = Title(home);
+                g.Brand = BrandWords(home + " " + g.Server + " " + g.Title);
+            }
+            bool att = gotHome && (LooksAtt(home, g.Server, g.Title) || (location ?? "").IndexOf("/cgi-bin/", StringComparison.OrdinalIgnoreCase) >= 0 && location.EndsWith(".ha", StringComparison.OrdinalIgnoreCase));
+            if (!att)
+            {
+                // A home page that timed out or said little: an AT&T gateway still answers its status page quickly.
+                string html, srv, loc;
+                if (Get(address, "/cgi-bin/sysinfo.ha", false, out html, out srv, out loc, out err) && LooksAtt(html, srv, Title(html))) att = true;
+            }
+            if (!gotHome && !att) return g;
+            if (att)
             {
                 g.Reader = "att";
                 foreach (string page in AttPages)
                 {
-                    string html, srv, err;
-                    if (!Get(address, page, out html, out srv, out err)) continue;
+                    string html, srv, loc;
+                    if (!Get(address, page, false, out html, out srv, out loc, out err)) continue;
+                    if (NeedsLogin(html)) { g.NeedsLogin.Add(page); continue; }
                     g.PagesRead.Add(page);
                     ApplyAtt(g, page, html);
                 }
@@ -69,20 +92,21 @@ namespace TweakBench.Tools
             return g;
         }
 
-        static bool Get(IPAddress address, string path, out string html, out string server, out string error)
+        static bool Get(IPAddress address, string path, bool follow, out string html, out string server, out string location, out string error)
         {
-            html = server = error = null;
+            html = server = location = error = null;
             try
             {
                 var req = (HttpWebRequest)WebRequest.Create("http://" + address + path);
                 req.Timeout = req.ReadWriteTimeout = TimeoutMs;
                 req.Proxy = null;
-                req.AllowAutoRedirect = true;
+                req.AllowAutoRedirect = follow;
                 req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TweakBench";
                 using (var resp = (HttpWebResponse)req.GetResponse())
-                using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                using (var reader = new StreamReader(resp.GetResponseStream(), Charset(resp.CharacterSet)))
                 {
                     server = resp.Headers["Server"];
+                    location = resp.Headers["Location"];
                     var buf = new char[512 * 1024];
                     int n = reader.ReadBlock(buf, 0, buf.Length);
                     html = new string(buf, 0, n);
@@ -100,6 +124,24 @@ namespace TweakBench.Tools
         }
 
         // ------------------------------------------------------------------ parsing (pure)
+
+        static Encoding Charset(string name)
+        {
+            try { if (!string.IsNullOrEmpty(name)) return Encoding.GetEncoding(name.Trim('"')); } catch (Exception) { }
+            return Encoding.GetEncoding(1252);   // what most router pages use
+        }
+
+        /// <summary>A page that asks for the device access code or a password instead of showing its contents.</summary>
+        public static bool NeedsLogin(string html)
+        {
+            return Regex.IsMatch(html ?? "", @"Access Code Required|type=[""']?password|<title>[^<]*(log ?in|sign ?in)[^<]*</title>", RegexOptions.IgnoreCase);
+        }
+
+        public static string BrandWords(string text)
+        {
+            string t = (text ?? "").ToLowerInvariant();
+            return string.Join(" ", Brands.Where(b => t.Contains(b)));
+        }
 
         public static string Title(string html)
         {
@@ -165,9 +207,38 @@ namespace TweakBench.Tools
             }
             else if (page.Contains("broadband"))
             {
+                foreach (string key in new[] { "Broadband Connection Source", "Broadband Connection", "Line State", "Current Speed (Mbps)", "Current Duplex" })
+                {
+                    string v = Find(pairs, key);
+                    if (v.Length > 0 && v.Length < 80) g.Line[key] = v;
+                }
                 foreach (var kv in pairs)
-                    if (Regex.IsMatch(kv.Key, @"status|state|connection|source|error|drop|discard|collision|crc|fec|uptime|speed|rate|sync", RegexOptions.IgnoreCase) && kv.Value.Length < 80)
+                    if (Regex.IsMatch(kv.Key, @"error|discard|drop|collision|crc|fec", RegexOptions.IgnoreCase) && kv.Value.Length < 40 && !g.Line.ContainsKey(kv.Key))
                         g.Line[kv.Key] = kv.Value;
+            }
+            else if (page.Contains("fiberstat"))
+            {
+                string text = Clean(html);
+                var rx = Regex.Match(text, @"Rx Power\s*Currently\s*(-?\d+(?:\.\d+)?)", RegexOptions.IgnoreCase);
+                double v;
+                if (rx.Success && double.TryParse(rx.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+                {
+                    if (Math.Abs(v) > 60) v /= 10;   // tenths of a dBm
+                    g.Line["Fiber receive power"] = v.ToString("0.0", CultureInfo.InvariantCulture) + " dBm";
+                }
+                foreach (string key in new[] { "Optical WAN Operational Status", "Link State", "Last Change" })
+                {
+                    string val = Find(pairs, key);
+                    if (val.Length > 0 && val.Length < 80) g.Line[key] = val;
+                }
+            }
+            else if (page.Contains("lanstatistics"))
+            {
+                foreach (string key in new[] { "IP Passthrough Status", "Cascaded Router Status" })
+                {
+                    string val = Find(pairs, key);
+                    if (val.Length > 0 && val.Length < 80) g.Passthrough[key] = val;
+                }
             }
             else if (page.Contains("nattable"))
             {
@@ -176,7 +247,6 @@ namespace TweakBench.Tools
                 var max = Regex.Match(text, @"sessions available\s*:?\s*(\d+)", RegexOptions.IgnoreCase);
                 if (used.Success) g.NatUsed = int.Parse(used.Groups[1].Value, CultureInfo.InvariantCulture);
                 if (max.Success) g.NatMax = int.Parse(max.Groups[1].Value, CultureInfo.InvariantCulture);
-                // Session rows: find the column holding a private address and count sessions per address.
                 var counts = new Dictionary<string, int>();
                 foreach (var r in Rows(html))
                 {
@@ -186,6 +256,20 @@ namespace TweakBench.Tools
                 }
                 g.NatByHost = counts.OrderByDescending(kv => kv.Value).Take(5).ToList();
                 if (g.NatUsed < 0 && counts.Count > 0) g.NatUsed = counts.Values.Sum();
+            }
+            else if (page.Contains("logs.ha") && Regex.IsMatch(html, @"firewall log", RegexOptions.IgnoreCase))
+            {
+                // AT&T's logs.ha is the firewall log: what the gateway blocked, not its own events.
+                var rows = Rows(html);
+                var head = rows.FirstOrDefault(r => r.Any(c => c.Equals("Reason", StringComparison.OrdinalIgnoreCase)));
+                int reasonCol = head == null ? -1 : head.FindIndex(c => c.Equals("Reason", StringComparison.OrdinalIgnoreCase));
+                foreach (var r in rows)
+                {
+                    if (r == head || reasonCol < 0 || r.Count <= reasonCol) continue;
+                    if (!r.Any(c => Regex.IsMatch(c, @"\d{4}-\d{2}-\d{2}"))) continue;
+                    g.FirewallEntries++;
+                    int n; g.Firewall.TryGetValue(r[reasonCol], out n); g.Firewall[r[reasonCol]] = n + 1;
+                }
             }
             else if (page.Contains("log"))
             {
@@ -249,7 +333,7 @@ namespace TweakBench.Tools
                 if (!g.Answered) { c.Set(CheckStatus.Skipped, "Its web page did not answer (" + g.Error + "), so its status could not be read."); continue; }
                 if (g.Reader.Length == 0)
                 {
-                    c.Set(CheckStatus.Info, "Tweak Bench cannot read this device's log without signing in. " + WhereIsTheLog(g.Name + " " + g.Title + " " + g.Server));
+                    c.Set(CheckStatus.Info, "Tweak Bench cannot read this device's log without signing in. " + WhereIsTheLog(g.Name + " " + g.Title + " " + g.Server + " " + g.Brand));
                     if (g.Title.Length > 0) c.Details.Add("Its page is titled \"" + g.Title + "\"" + (g.Server.Length > 0 ? " (server " + g.Server + ")" : ""));
                     c.Advice.Add("In the log, look for restarts, \"link down\" or \"WAN down\", and DHCP renewals at the times of the drops in the drop report.");
                     continue;
@@ -275,6 +359,21 @@ namespace TweakBench.Tools
                     }
                 }
                 foreach (var kv in g.Line) c.Details.Add("Line: " + kv.Key + " = " + kv.Value);
+                foreach (var kv in g.Passthrough) c.Details.Add(kv.Key + ": " + kv.Value);
+                string rxText;
+                double rxDbm;
+                if (g.Line.TryGetValue("Fiber receive power", out rxText) && double.TryParse(rxText.Replace(" dBm", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out rxDbm) && (rxDbm < -27 || rxDbm > -8))
+                {
+                    parts.Add("the fiber signal is " + (rxDbm < -27 ? "weak" : "too strong") + " (" + rxText + ")");
+                    status = CheckStatus.Warning;
+                    c.Advice.Add("A fiber receive level outside about -8 to -27 dBm makes the line drop. It is the provider's side (a dirty or bent fiber, a bad connector): ask them to check the line and quote this value.");
+                }
+                string bb;
+                if (g.Line.TryGetValue("Broadband Connection", out bb) && !bb.Equals("Up", StringComparison.OrdinalIgnoreCase)) { parts.Add("its broadband connection is " + bb.ToLowerInvariant()); status = CheckStatus.Problem; }
+                if (g.FirewallEntries > 0)
+                    c.Details.Add("Firewall log: " + g.FirewallEntries + " recent blocked or dropped packets (" + string.Join(", ", g.Firewall.OrderByDescending(kv => kv.Value).Take(4).Select(kv => kv.Value + " " + kv.Key)) + "). Normal background noise unless one reason is suddenly huge.");
+                if (g.NeedsLogin.Count > 0)
+                    c.Details.Add("Needs the device access code (on the gateway's label), so not read: " + string.Join(", ", g.NeedsLogin.Select(p => p.Replace("/cgi-bin/", "").Replace(".ha", ""))) + (g.NeedsLogin.Any(p => p.Contains("nattable")) ? ". The connection table (nattable) shows how full it is: open http://" + g.Address + "/cgi-bin/nattable.ha in a browser and sign in." : "."));
                 var restarts = g.Events.Where(e => e.Kind == "restart").ToList();
                 var line = g.Events.Where(e => e.Kind == "line").ToList();
                 if (g.Events.Count > 0)
@@ -284,7 +383,7 @@ namespace TweakBench.Tools
                     if (line.Count >= 3) { parts.Add("its log shows " + line.Count + " line or WAN events"); status = CheckStatus.Warning; c.Advice.Add("Line or WAN events in the gateway's own log mean the provider's connection itself went down, not your home network. Give the provider these times along with the drop report."); }
                     if (restarts.Count >= 2) { parts.Add("it restarted " + restarts.Count + " times"); if (status == CheckStatus.Good) status = CheckStatus.Info; c.Advice.Add("A gateway that restarts by itself may be overheating or failing (its power adapter too). If nobody restarted it, ask the provider to replace it."); }
                 }
-                else if (g.PagesRead.Any(p => p.Contains("log"))) c.Details.Add("Its event log page was read but held no entries Tweak Bench understood.");
+                else if (g.Reader == "att") c.Details.Add("Its event log (syslog) needs the access code, so restarts and line drops come from its uptime and line status instead.");
                 else c.Details.Add("Its event log needs a sign-in, so it was not read.");
                 c.Set(status, parts.Count == 0 ? "Read its status pages: nothing unusual." : char.ToUpper(parts[0][0]) + parts[0].Substring(1) + (parts.Count > 1 ? "; " + string.Join("; ", parts.Skip(1)) : "") + ".");
             }
