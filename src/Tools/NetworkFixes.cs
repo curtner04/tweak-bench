@@ -156,8 +156,9 @@ namespace TweakBench.Tools
             router = provider = null;
             if (m == null || m.Gateways == null) return;
             var gw = m.Path == null ? null : m.Path.Gateway;
-            router = m.Gateways.FirstOrDefault(g => g != null && gw != null && g.Address != null && g.Address.Equals(gw));
-            provider = m.Gateways.FirstOrDefault(g => g != null && g != router);
+            var own = m.Gateways.FirstOrDefault(g => g != null && gw != null && g.Address != null && g.Address.Equals(gw));
+            router = own;
+            provider = m.Gateways.FirstOrDefault(g => g != null && g != own);
         }
 
         static DiagCheck Find(List<DiagCheck> checks, string area, string namePrefix)
