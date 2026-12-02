@@ -977,7 +977,7 @@ namespace TweakBench.Tools
                 if (!string.IsNullOrEmpty(i.LikelyCause)) sb.AppendLine("   Likely cause: " + i.LikelyCause);
                 foreach (string s in i.Steps) sb.AppendLine("   - " + s);
                 sb.AppendLine("   Events" + (i.EventTotal > i.Evidence.Count ? " (newest " + i.Evidence.Count + " of " + i.EventTotal + ")" : "") + ":");
-                foreach (var e in i.Evidence.OrderBy(x => x.Time).Take(12))
+                foreach (var e in i.Evidence.OrderByDescending(x => x.Time).ThenByDescending(x => x.RecordId).Take(12))
                     sb.AppendLine("     " + e.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "  " + e.Log + " / " + EventKnowledge.FriendlyProvider(e.Provider) + " " + e.Id + ": " + EventKnowledge.Explain(e).Title);
                 if (i.Evidence.Count > 12) sb.AppendLine("     ... and " + (i.Evidence.Count - 12) + " more");
             }

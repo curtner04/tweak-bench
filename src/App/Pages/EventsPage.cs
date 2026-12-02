@@ -38,6 +38,9 @@ namespace TweakBench.App
         List<string> problems = new List<string>();
         TimeSpan took;
         readonly Dictionary<string, EventExplanation> explained = new Dictionary<string, EventExplanation>();
+        EventAcks acks;
+
+        EventAcks Acks { get { return acks ?? (acks = EventAcks.Load()); } }
 
         readonly ContentControl host = new ContentControl();
         RadioButton tabMatters, tabAll;
@@ -400,14 +403,53 @@ namespace TweakBench.App
             titles.Children.Add(sub);
             Grid.SetColumn(titles, 1);
             top.Children.Add(titles);
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
+            var ackButton = Ui.Button("", null, "Ghost");
+            ackButton.Padding = new Thickness(9, 1, 9, 2);
+            ackButton.FontSize = 11.5;
+            ackButton.VerticalAlignment = VerticalAlignment.Center;
+            ackButton.Margin = new Thickness(0, 0, 8, 0);
+            right.Children.Add(ackButton);
             var pill = ImportancePill(inc.Importance);
-            pill.VerticalAlignment = VerticalAlignment.Top;
-            Grid.SetColumn(pill, 2);
-            top.Children.Add(pill);
+            right.Children.Add(pill);
+            Grid.SetColumn(right, 2);
+            top.Children.Add(right);
             stack.Children.Add(top);
 
             var body = new StackPanel { Margin = new Thickness(34, 0, 0, 0) };
             stack.Children.Add(body);
+
+            // Acknowledged: the card stays, shrunk to its title line, until the same problem happens again.
+            Action showAck = () =>
+            {
+                bool ack = Acks.IsAcknowledged(inc);
+                body.Visibility = ack ? Visibility.Collapsed : Visibility.Visible;
+                if (ack)
+                {
+                    var row = new StackPanel { Orientation = Orientation.Horizontal };
+                    var check = Ui.Glyph("\uE73E", 11);
+                    check.Margin = new Thickness(0, 1, 6, 0);
+                    row.Children.Add(check);
+                    row.Children.Add(new TextBlock { Text = "Acknowledged", VerticalAlignment = VerticalAlignment.Center });
+                    ackButton.Content = row;
+                    ackButton.ToolTip = "You acknowledged this. Press to show the details again. It also opens again by itself if it happens again.";
+                }
+                else
+                {
+                    ackButton.Content = "Acknowledge";
+                    ackButton.ToolTip = "Mark this as seen: the card stays here, shrunk to its title, until it happens again.";
+                }
+            };
+            ackButton.Click += (sender, args) =>
+            {
+                if (Acks.IsAcknowledged(inc)) Acks.Unacknowledge(inc); else Acks.Acknowledge(inc);
+                if (!Ctx.IsDemo)
+                {
+                    try { Acks.Save(); }
+                    catch (Exception ex) { Ctx.SetStatus("Could not save the acknowledgement: " + ex.Message, true); }
+                }
+                showAck();
+            };
             body.Children.Add(Label("What happened"));
             body.Children.Add(Ui.Para(inc.WhatHappened, "Text"));
 
@@ -445,7 +487,7 @@ namespace TweakBench.App
                 : "Show the " + (inc.Evidence.Count == 1 ? "event" : inc.Evidence.Count + " events") + " behind this";
             toggle = Ui.Button(label + "  ", () =>
             {
-                if (!built) { foreach (var e in inc.Evidence.OrderBy(x => x.Time)) evidence.Children.Add(EventRow(e)); built = true; }
+                if (!built) { foreach (var e in inc.Evidence.OrderByDescending(x => x.Time).ThenByDescending(x => x.RecordId)) evidence.Children.Add(EventRow(e)); built = true; }
                 bool open = evidence.Visibility != Visibility.Visible;
                 evidence.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
                 toggle.Content = (open ? "Hide the events" : label) + "  " + (open ? "" : "");
@@ -470,6 +512,7 @@ namespace TweakBench.App
                 body.Children.Add(details);
             }
             body.Children.Add(more);
+            showAck();
             return card;
         }
 

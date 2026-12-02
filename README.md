@@ -113,11 +113,11 @@ Command line: `"Tweak Bench.exe" --network-check [file]` and `--network-report [
 without administrator rights.
 
 - **What matters** lists the real problems in the chosen time range (24 hours to 30 days), most serious first. Each one says what
-  happened, the likely cause and what you can do, and can show the events behind it. It covers blue screen crashes (stop code
+  happened, the likely cause and what you can do, and can show the events behind it (newest first). It covers blue screen crashes (stop code
   explained), freezes ended with the power button, stops without a shutdown, restarts that did not come back, graphics driver
   resets, hardware (WHEA) errors, disk and file system errors, apps and services that keep crashing, failed updates and low memory.
   Smaller things (one-off app crashes, crashes while Windows was closing apps anyway, restarts by Windows Update) are listed
-  separately.
+  separately. **Acknowledge** shrinks a problem's card to its title line; it opens again if the problem happens again.
 - **A restart that did not come back** (Windows shut down cleanly to restart, then did not start again for 10 minutes or more;
   60 minutes for a Windows Update restart) is checked against Windows' start-up check (event 20 from Kernel-Boot). When its
   start-up numbers show no attempt to start Windows in between, the PC most likely stalled in its own start-up (BIOS/UEFI), where
