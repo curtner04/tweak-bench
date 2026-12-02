@@ -1,5 +1,9 @@
 # Tweak Bench changelog
 
+## 1.10.1 - 2026-12-01
+
+- Network health: **Hide** no longer throws a result away. Hidden results stay above the results area as **Show network check**, **Show drop report** and so on, until a new run replaces them.
+
 ## 1.10.0 - 2026-12-01
 
 - Network health: **Suggested fixes**. After Check my network (and a poor bufferbloat grade), the results start with step-by-step fixes for common, well-understood problems it found: double NAT (with AT&T IP passthrough and Xfinity bridge mode steps, or access point mode for Deco, eero, Netgear, ASUS and others), a weak Wi-Fi signal, 2.4 GHz instead of 5 GHz, a crowded channel, a cable link stuck at 100 Mbps, adapter power saving (Energy-Efficient Ethernet, "Allow the computer to turn off this device") when the link keeps dropping, an old or generic network driver, slow DNS, a lossy cable link to the router, a provider line problem, and smart queueing (SQM) for bufferbloat. Each says why, gives the steps for the router or gateway it recognised, has shortcuts (open the gateway's page, Device Manager, the DNS chooser) and says how to confirm it worked. Works offline; Tweak Bench changes none of it itself. The adapter's driver and power settings are read from the registry, read-only. Fixes are included in Copy report.
