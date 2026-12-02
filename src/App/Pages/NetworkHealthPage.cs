@@ -259,12 +259,11 @@ namespace TweakBench.App
             Render();
         }
 
-        /// <summary>Hides the result on screen; the one shown before it (if any) comes back.</summary>
+        /// <summary>Hides the result on screen. It is kept: its button above brings it back.</summary>
         void HideCurrent()
         {
             if (current == null) return;
-            shown.Remove(current);
-            Select(shown.LastOrDefault());
+            Select(null);
         }
 
         /// <summary>One button per kept result, to switch between them, and one to hide the one on screen.</summary>
@@ -272,27 +271,32 @@ namespace TweakBench.App
         {
             tabHost.Children.Clear();
             SetLabel(reportButton, current != null && current.Key == "drop report" ? "Hide drop report" : "Show drop report");
-            if (current == null) return;
+            if (shown.Count == 0) return;
             var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-            if (shown.Count > 1)
+            if (shown.Count > 1 || current == null)
             {
-                var label = Ui.Text("Results:", "Muted", false, 12);
+                var label = Ui.Text(current == null ? "Hidden results:" : "Results:", "Muted", false, 12);
                 label.VerticalAlignment = VerticalAlignment.Center;
                 label.Margin = new Thickness(0, 0, 8, 0);
                 row.Children.Add(label);
                 foreach (var s in shown)
                 {
                     var item = s;
-                    var b = Ui.Button(s.Label, () => Select(item), s == current ? "Primary" : "Ghost", s == current ? "Shown below" : "Show the " + s.Title + " again");
+                    var b = Ui.Button(current == null ? "Show " + Short(s) : s.Label, () => Select(item), s == current ? "Primary" : "Ghost", s == current ? "Shown below" : "Show the " + s.Title + " again");
                     b.Margin = new Thickness(0, 0, 6, 4);
                     row.Children.Add(b);
                 }
             }
-            var hide = Ui.IconButton("\uE711", shown.Count > 1 ? "Hide" : "Hide " + current.Title.Split('(')[0].Trim(), HideCurrent, "Ghost", shown.Count > 1 ? "Hide it and go back to the previous result" : "Hide it");
-            hide.Margin = new Thickness(0, 0, 0, 4);
-            row.Children.Add(hide);
+            if (current != null)
+            {
+                var hide = Ui.IconButton("\uE711", shown.Count > 1 ? "Hide" : "Hide " + Short(current), HideCurrent, "Ghost", "Hide it. It stays a click away here until the next one replaces it.");
+                hide.Margin = new Thickness(0, 0, 0, 4);
+                row.Children.Add(hide);
+            }
             tabHost.Children.Add(row);
         }
+
+        static string Short(ShownResult s) { return s.Title.Split('(')[0].Trim(); }
 
         static void SetLabel(Button b, string text)
         {
@@ -307,6 +311,7 @@ namespace TweakBench.App
             chartHost.Margin = new Thickness(0, 10, 0, 0);
             if (report == null)
             {
+                if (shown.Count > 0) return;   // hidden: the buttons above bring it back
                 results.Children.Add(Ui.Note(Ctx.IsDemo ? "The network check does not run in the demo." : "No check has run yet. For the most useful result, run it while the problem is happening, or turn on the drop monitor and look at its report later.", "Info"));
                 return;
             }
