@@ -41,6 +41,7 @@ namespace TweakBench.App
         ContentControl actionsHost, contentHost;
         ScrollViewer scroll;
         Border banner, pendingBar, wrongUserBanner, chip;
+        UpdateBanner updateBanner;
         TextBlock chipText;
         TextBlock chipIcon;
         Button restartButton;
@@ -220,6 +221,8 @@ namespace TweakBench.App
             var banners = new StackPanel();
             banners.Children.Add(banner);
             banners.Children.Add(wrongUserBanner);
+            updateBanner = new UpdateBanner(Ctx, Gutter, RefuseWhileBusy, LeaveForUpdate);
+            banners.Children.Add(updateBanner.Root);
             right.Children.Add(banners);
 
             // Header
@@ -523,6 +526,7 @@ namespace TweakBench.App
             UpdatePendingBar();
             NotificationPanel.EnsureOnStart(Ctx);
             NetworkHealthPage.EnsureOnStart(Ctx);
+            if (!SkipAutoRefresh) updateBanner.Start();
         }
 
         /// <summary>Selects a page by id ("home", a category id, "apps", "install", "features", "repair", "history").</summary>
@@ -749,6 +753,17 @@ namespace TweakBench.App
                 SetStatus("Restart did not work: " + ex.Message, true);
                 Ui.Info(Window, "Tweak Bench could not restart.\n\n" + ex.Message);
             }
+        }
+
+        /// <summary>Update now: saves like Restart (staged choices are kept), starts the update finisher and closes.</summary>
+        void LeaveForUpdate(Action startFinisher)
+        {
+            if (leaving) return;
+            SaveEverything(true);
+            startFinisher();
+            allowClose = true;
+            leaving = true;
+            Window.Close();
         }
 
         void RunAsAdmin()

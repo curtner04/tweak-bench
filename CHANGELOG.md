@@ -1,5 +1,9 @@
 # Tweak Bench changelog
 
+## 1.12.0 - 2026-12-02
+
+- **Updates itself.** When Tweak Bench opens it asks GitHub, in the background, whether a newer version has been published. If so, a banner says "Tweak Bench X is available" with **Update now** and **Not now**. Update now downloads the installer, saves your staged choices like Restart does, closes Tweak Bench, installs the new version silently (no installer windows, never restarts the PC) and opens Tweak Bench again. The next start says whether the update worked, or why not with the installer's log. The network monitor is stopped for the install and starts again with the new version. Only a copy installed with TB-Setup.exe checks and updates; a copy run from a build folder never does. Settings > Updates turns the check off.
+
 ## 1.11.0 - 2026-12-01
 
 - Event viewer: the events behind a problem ("Show the events behind this") are now listed **newest first**, like the All events tab. Copy report lists them the same way. Problems themselves stay most serious first.

@@ -6,7 +6,7 @@ using TweakBench.Core;
 
 namespace TweakBench.App
 {
-    /// <summary>Settings: theme, restore point before applying, ask for administrator rights, show advanced tweaks. Changes apply and save at once.</summary>
+    /// <summary>Settings: theme, restore point before applying, ask for administrator rights, show advanced tweaks, check for updates. Changes apply and save at once.</summary>
     public sealed class SettingsDialog
     {
         public readonly Window Window;
@@ -14,7 +14,7 @@ namespace TweakBench.App
         /// <param name="optionsChanged">Called after any option changed (the window re-applies the theme and refreshes the pages).</param>
         public SettingsDialog(UiContext ctx, Action optionsChanged)
         {
-            Window = DialogHelpers.Create(ctx, "Settings", 560, 640);
+            Window = DialogHelpers.Create(ctx, "Settings", 560, 720);
             AppSettings s = ctx.Settings;
             Action changed = () => { ctx.SaveSettings(); optionsChanged(); };
 
@@ -46,6 +46,12 @@ namespace TweakBench.App
             tweaksCaption.Margin = new Thickness(0, 6, 0, 8);
             stack.Children.Add(tweaksCaption);
             stack.Children.Add(Option("Show advanced tweaks", "Advanced tweaks can break a feature or an app. They are hidden unless you turn this on.", s.ShowAdvanced, v => { s.ShowAdvanced = v; changed(); }));
+
+            // Updates
+            var updatesCaption = Caption("Updates");
+            updatesCaption.Margin = new Thickness(0, 6, 0, 8);
+            stack.Children.Add(updatesCaption);
+            stack.Children.Add(Option("Check for a new version when Tweak Bench opens", "Asks GitHub whether a newer Tweak Bench is available and offers Update now, which installs it and reopens Tweak Bench. Only for a copy installed with TB-Setup.exe. Nothing is installed without your click.", s.CheckForUpdates, v => { s.CheckForUpdates = v; changed(); }));
 
             // Data
             var dataCaption = Caption("Your data");

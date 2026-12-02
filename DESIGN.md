@@ -401,6 +401,21 @@ No Windows setting or API positions toast pop-ups, so a separate helper moves th
   is old or runs from another path (this also restores the feature after Export / import on a new PC). The installer's uninstaller
   removes the value and stops the helper.
 
+## Updates (src\Tools\SelfUpdate.cs, src\App\UpdateBanner.cs)
+
+- Installed copies only: the exe's folder must equal InstallLocation in the Inno uninstall key
+  `{D6E52E38-BF97-4330-94EE-82B154EEA445}_is1` (HKCU, then HKLM). Build folders such as C:\dev\Windows never check or update.
+- Check: on open (setting `CheckForUpdates`, default on), one HEAD request without redirects to
+  `tweak-bench-downloads/releases/latest/download/TB-Setup.exe`; the redirect names the tag (`tweak-bench-X.Y.Z-<hash>`). No API,
+  no rate limit, failures only go to the log.
+- Update now: refuses while busy; downloads to %TEMP%\Tweak Bench update (must be an MZ file over 256 KB), stops the network
+  monitor (no window, so Restart Manager cannot close it; the new version restarts it), saves like Restart, starts a hidden
+  PowerShell finisher and closes. The finisher waits for the old process, runs the installer with
+  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS /LOG=...`, writes `version|exit code` to logs\update-result.txt
+  and opens Tweak Bench again. The next start reports the result in the status line.
+- Development never runs an installer (hard rule 2): tests cover the version parsing, folder match, download check, script and
+  result text only.
+
 ## Testing
 
 - `Build.ps1 -OutputDirectory <scratch> -Test` builds `build\TweakBench.Tests.exe`; run it with `TWEAKBENCH_DATA` pointing at a temp
