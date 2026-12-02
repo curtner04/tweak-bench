@@ -1,5 +1,9 @@
 # Tweak Bench changelog
 
+## 1.13.0 - 2026-12-02
+
+- Network health: **Start fresh**. After you change something (a router setting, a cable, a driver), **Start fresh…** on the drop monitor card marks the change and makes the drop report count from then on, so drops from before it stop distracting. The report's counts, causes, blips, slow spells, event list and activity chart all start at the fresh start, and so do the network check's "Drops recorded" and the monitor's "drops today" line ("drops since you started fresh"). Nothing is deleted: a line under the buttons says since when it counts, with **Show earlier drops** (and **Hide earlier drops**) to switch, and the report says how many drops and blips it leaves out. The fresh start is also a marked change, so the before-and-after comparison, which still reads the whole log, shows whether the change helped. Remove it from the marked changes to undo it. Also `--network-mark --fresh` and `--network-report --all`.
+
 ## 1.12.0 - 2026-12-02
 
 - **Updates itself.** When Tweak Bench opens it asks GitHub, in the background, whether a newer version has been published. If so, a banner says "Tweak Bench X is available" with **Update now** and **Not now**. Update now downloads the installer, saves your staged choices like Restart does, closes Tweak Bench, installs the new version silently (no installer windows, never restarts the PC) and opens Tweak Bench again. The next start says whether the update worked, or why not with the installer's log. The network monitor is stopped for the install and starts again with the new version. Only a copy installed with TB-Setup.exe checks and updates; a copy run from a build folder never does. Settings > Updates turns the check off.

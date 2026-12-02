@@ -13,6 +13,8 @@ namespace TweakBench.Tools
     public sealed class NetMark
     {
         public string TimeText = "", Text = "";
+        /// <summary>A fresh start: the drop report and the drop counts begin here, so drops from before the change stop distracting. Nothing is deleted.</summary>
+        public bool Fresh;
         [ScriptIgnore] public DateTime Time { get { return NetMonitorLog.ParseTime(TimeText); } set { TimeText = NetMonitorLog.Stamp(value); } }
     }
 
@@ -40,12 +42,12 @@ namespace TweakBench.Tools
             return list.OrderBy(m => m.Time).ToList();
         }
 
-        public static NetMark Add(DateTime time, string text)
+        public static NetMark Add(DateTime time, string text, bool fresh = false)
         {
             text = (text ?? "").Trim();
-            if (text.Length == 0) text = "Change";
+            if (text.Length == 0) text = fresh ? NetFresh.DefaultText : "Change";
             if (text.Length > 80) text = text.Substring(0, 80);
-            var mark = new NetMark { Time = time, Text = text };
+            var mark = new NetMark { Time = time, Text = text, Fresh = fresh };
             var all = Read();
             all.Add(mark);
             Write(all);
@@ -55,7 +57,7 @@ namespace TweakBench.Tools
         public static void Remove(NetMark mark)
         {
             var all = Read();
-            all.RemoveAll(m => m.TimeText == mark.TimeText && m.Text == mark.Text);
+            all.RemoveAll(m => m.TimeText == mark.TimeText && m.Text == mark.Text && m.Fresh == mark.Fresh);
             Write(all);
         }
 
@@ -189,6 +191,91 @@ namespace TweakBench.Tools
         {
             return marks.Where(m => m.Time <= now && m.Time >= now.AddDays(-NetMonitorLog.KeepMinuteDays)).OrderByDescending(m => m.Time).Take(max)
                 .Select(m => Compare(m, marks, all, minutes, now)).ToList();
+        }
+    }
+
+    /// <summary>
+    /// "Start fresh": after a change, the drop report, its charts and the drop counts only cover the time since the latest fresh start.
+    /// The fresh start is also a marked change, so the before-and-after comparison (which reads the whole log) still shows whether it helped.
+    /// Nothing is deleted; showing earlier drops again is one switch (pure apart from the logs; unit-tested).
+    /// </summary>
+    public static class NetFresh
+    {
+        public const string DefaultText = "Started fresh";
+
+        /// <summary>The latest fresh start at or before now, or null.</summary>
+        public static NetMark Latest(List<NetMark> marks, DateTime now)
+        {
+            return (marks ?? new List<NetMark>()).Where(m => m.Fresh && m.Time <= now).OrderBy(m => m.Time).LastOrDefault();
+        }
+
+        /// <summary>Where counting starts: the later of the range's start and the latest fresh start.</summary>
+        public static DateTime Start(NetMark fresh, DateTime from)
+        {
+            return fresh != null && fresh.Time > from ? fresh.Time : from;
+        }
+
+        /// <summary>The drops (and slow spells, DNS failures) from <paramref name="start"/> on.</summary>
+        public static List<NetDrop> Drops(List<NetDrop> all, DateTime start) { return all.Where(d => d.Start >= start).ToList(); }
+
+        /// <summary>The minutes from <paramref name="start"/> on (the minute the fresh start falls in is left out, so its blips count as before).</summary>
+        public static List<NetMinute> Minutes(List<NetMinute> minutes, DateTime start) { return minutes.Where(m => m.Time >= start).ToList(); }
+
+        /// <summary>
+        /// The note that goes right after the report's overview: what the fresh start hides (or, when earlier drops are shown, that they are).
+        /// Null when there is no fresh start inside the range.
+        /// </summary>
+        public static DiagCheck Note(NetMark fresh, List<NetDrop> all, List<NetMinute> minutes, DateTime from, bool showingEarlier)
+        {
+            if (fresh == null || fresh.Time <= from) return null;
+            var earlierDrops = all.Where(d => d.Start < fresh.Time).ToList();
+            int drops = earlierDrops.Count(d => d.Kind == NetDrop.KindDrop);
+            int others = earlierDrops.Count - drops;
+            int blips = minutes.Where(m => m.Time < fresh.Time).Sum(m => m.Blips);
+            string when = When(fresh.Time);
+            var c = new DiagCheck(NetMonitorReport.Area, "Started fresh");
+            string what = fresh.Text == DefaultText ? "" : " (\"" + fresh.Text + "\")";
+            string hidden = drops + (drops == 1 ? " drop" : " drops") + ", " + blips + (blips == 1 ? " blip" : " blips")
+                + (others > 0 ? " and " + others + " slow spell(s) or DNS failure(s)" : "");
+            if (showingEarlier)
+            {
+                c.Set(CheckStatus.Info, "You started fresh " + when + what + ". Earlier drops are shown too: " + hidden + " from before it are included in this report.");
+                c.Details.Add("Press Hide earlier drops to count only from the fresh start again.");
+            }
+            else
+            {
+                c.Set(CheckStatus.Info, "Counting from your fresh start " + when + what + ". " + (drops + blips + others == 0 ? "Nothing was recorded before it in this time range." : hidden + " from before it are left out of this report. Nothing was deleted."));
+                c.Details.Add("Press Show earlier drops to include them again. The before-and-after comparison below still uses the whole log.");
+            }
+            return c;
+        }
+
+        /// <summary>Puts the note right after the report's first check (the overview).</summary>
+        public static void AddTo(DiagReport r, DiagCheck note)
+        {
+            if (note == null) return;
+            r.Checks.Insert(Math.Min(1, r.Checks.Count), note);
+        }
+
+        /// <summary>The drop report with the fresh start applied: the report, the drops and minutes it covers, and where it starts.</summary>
+        /// <paramref name="comparisons"/> are the before-and-after checks (NetCompare.FromLogs reads further back than the range for them).
+        public static DiagReport Report(List<NetDrop> all, List<NetMinute> minutes, List<NetMark> marks, List<DiagCheck> comparisons, DateTime from, DateTime now, bool showEarlier,
+            out List<NetDrop> shownDrops, out List<NetMinute> shownMinutes, out DateTime start)
+        {
+            var fresh = Latest(marks, now);
+            start = showEarlier ? from : Start(fresh, from);
+            shownDrops = Drops(all, start);
+            shownMinutes = Minutes(minutes, start);
+            var r = NetMonitorReport.Build(shownDrops, shownMinutes, start, now);
+            NetCompare.AddTo(r, comparisons);
+            AddTo(r, Note(fresh, all, minutes, from, showEarlier));
+            return r;
+        }
+
+        public static string When(DateTime t)
+        {
+            return t.Date == DateTime.Today ? "today at " + t.ToString("t", CultureInfo.CurrentCulture)
+                : t.ToString("ddd d MMM ", CultureInfo.CurrentCulture) + t.ToString("t", CultureInfo.CurrentCulture);
         }
     }
 }

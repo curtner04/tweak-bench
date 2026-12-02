@@ -29,7 +29,11 @@ namespace TweakBench.App
         bool running;
         CancellationTokenSource cts;
 
-        Button checkButton, stopButton, copyButton, reportButton, folderButton, dnsButton, markButton, bloatButton, burstButton;
+        Button checkButton, stopButton, copyButton, reportButton, folderButton, dnsButton, markButton, freshButton, bloatButton, burstButton;
+        /// <summary>True after Show earlier drops: the drop report ignores the fresh start until Hide earlier drops.</summary>
+        bool showEarlier;
+        CheckBox freshBox;
+        readonly StackPanel freshLine = new StackPanel { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 0) };
         ComboBox burstBox;
         CheckBox dropAlertBox, patternAlertBox;
         TrayNotifier testNotifier;
@@ -107,13 +111,14 @@ namespace TweakBench.App
             reportButton = Ui.IconButton("", "Show drop report", ShowMonitorReport, "Ghost", "What the monitor recorded, with likely causes and what to do");
             folderButton = Ui.IconButton("", "Open log folder", OpenFolder, "Ghost", "The monitor's log files (drops.jsonl, one minutes file per day)");
             markButton = Ui.IconButton("\uE70F", "Mark a change…", ToggleMarks, "Ghost", "Note something you changed (a new router, a setting, a cable) so the drop report compares before and after");
+            freshButton = Ui.IconButton("\uE72C", "Start fresh…", OpenFresh, "Ghost", "After a change, count drops from now on so earlier ones stop distracting. Nothing is deleted, and earlier drops can be shown again.");
             var alerts = AlertSettings.Read();
             dropAlertBox = new CheckBox { Content = "Notify me when the connection drops (after 10 seconds) and when it is back", IsChecked = alerts.Drops, Margin = new Thickness(0, 2, 0, 0) };
             patternAlertBox = new CheckBox { Content = "Notify me about patterns: repeated drops, frequent blips, a drop right after heavy activity", IsChecked = alerts.Patterns };
             dropAlertBox.Click += (s, e) => SaveAlerts();
             patternAlertBox.Click += (s, e) => SaveAlerts();
             var testAlert = Ui.Button("Send a test notification", TestAlert, "Link", "Shows a notification the way the monitor would");
-            var card = Ui.Card(Ui.Stack(6, head, text, monitorBox, statusRow, dropAlertBox, patternAlertBox, testAlert, Ui.Row(12, rangeBox, reportButton, markButton, folderButton), markPanel));
+            var card = Ui.Card(Ui.Stack(6, head, text, monitorBox, statusRow, dropAlertBox, patternAlertBox, testAlert, Ui.Row(12, rangeBox, reportButton, freshButton, markButton, folderButton), freshLine, markPanel));
             card.Margin = new Thickness(0, 0, 0, 14);
             root.Children.Add(card);
 
@@ -141,6 +146,7 @@ namespace TweakBench.App
             if (!Ctx.IsDemo) timer.Start();
             UpdateButtons();
             ShowMonitorState(Ctx.IsDemo ? DemoStatus() : null, Ctx.IsDemo);
+            ShowFreshLine();
             Select(current);
             return root;
         }
@@ -454,7 +460,8 @@ namespace TweakBench.App
             }
             string kind = st.State == "online" ? "good" : st.State == "slow" || st.State == "dns" ? "warn" : st.State == "starting" ? "info" : "bad";
             pillHost.Child = ToolsUi.StatusPill(st.State == "online" ? "Online" : st.State == "slow" ? "Slow" : st.State == "dns" ? "DNS failing" : st.State == "starting" ? "Starting" : "Down", kind);
-            monitorText.Text = st.Line() + " · " + (st.DropsToday == 0 ? "no drops today" : st.DropsToday == 1 ? "1 drop today" : st.DropsToday + " drops today");
+            string since = st.CountFromText.Length > 0 ? " since you started fresh" : " today";
+            monitorText.Text = st.Line() + " · " + (st.DropsToday == 0 ? "no drops" : st.DropsToday == 1 ? "1 drop" : st.DropsToday + " drops") + since;
         }
 
         static NetMonitorStatus DemoStatus()
@@ -465,6 +472,12 @@ namespace TweakBench.App
         void ShowMonitorReport()
         {
             if (current != null && current.Key == "drop report") { HideCurrent(); return; }
+            LoadMonitorReport();
+        }
+
+        /// <summary>Reads the logs and shows the drop report, counting from the latest fresh start unless earlier drops are shown.</summary>
+        void LoadMonitorReport()
+        {
             int days = ReportDays[Math.Max(0, rangeBox.SelectedIndex)];
             DateTime now = DateTime.Now, from = now.AddDays(-days);
             if (Ctx.IsDemo)
@@ -478,22 +491,22 @@ namespace TweakBench.App
             List<NetDrop> drops = null;
             List<NetMinute> minutes = null;
             List<NetMark> marks = null;
+            DateTime start = from;
+            bool earlier = showEarlier;
             Task.Run(() =>
             {
                 try
                 {
-                    drops = NetMonitorLog.ReadDrops(from);
-                    minutes = NetMonitorLog.ReadMinutes(from);
                     marks = NetMarks.Read();
-                    result = NetMonitorReport.Build(drops, minutes, from, now);
-                    NetCompare.AddTo(result, NetCompare.FromLogs(now));
+                    result = NetFresh.Report(NetMonitorLog.ReadDrops(from), NetMonitorLog.ReadMinutes(from), marks, NetCompare.FromLogs(now), from, now, earlier, out drops, out minutes, out start);
                 }
                 catch (Exception ex) { Ctx.SetStatus("The drop report could not be read: " + ex.Message, true); return; }
                 Ctx.OnUi(() =>
                 {
                     string range = rangeBox.Text.ToLowerInvariant();
-                    Put(new ShownResult { Key = "drop report", Label = "Drop report", Title = "drop report (" + range + ")", Report = result, Progress = "Drop report for the " + range + ".",
-                        Charts = () => ShowCharts(drops, minutes, from, now, marks) });
+                    string fresh = start > from ? ", since you started fresh " + NetFresh.When(start) : "";
+                    Put(new ShownResult { Key = "drop report", Label = "Drop report", Title = "drop report (" + range + fresh + ")", Report = result, Progress = "Drop report for the " + range + fresh + ".",
+                        Charts = () => ShowCharts(drops, minutes, start, now, marks) });
                 });
             });
         }
@@ -618,6 +631,7 @@ namespace TweakBench.App
         {
             if (markPanel.Visibility == Visibility.Visible) { markPanel.Visibility = Visibility.Collapsed; return; }
             markPanel.Visibility = Visibility.Visible;
+            if (freshBox != null) freshBox.IsChecked = false;
             BuildMarks();
         }
 
@@ -627,6 +641,8 @@ namespace TweakBench.App
             var intro = Ui.Para("Changed something, like a new router, a router setting, a cable or a driver? Note it here, and the drop report compares drops and blips before and after it. Set the time to when you made the change.", "Muted", 12);
             intro.Margin = new Thickness(0, 4, 0, 6);
             markPanel.Children.Add(intro);
+            bool wasFresh = freshBox != null && freshBox.IsChecked == true;
+            freshBox = new CheckBox { Content = "Start fresh from this time: the drop report and drop counts leave out what happened before it (nothing is deleted; what changed is optional)", IsChecked = wasFresh, Margin = new Thickness(0, 0, 0, 6) };
             Border whatFrame, whenFrame;
             var what = Input("", 280, out whatFrame);
             what.ToolTip = "What changed, for example \"Turned on IP passthrough\"";
@@ -635,18 +651,27 @@ namespace TweakBench.App
             Action save = () =>
             {
                 DateTime at;
-                if (what.Text.Trim().Length == 0) { Ctx.SetStatus("Type what changed first.", true); return; }
+                bool fresh = freshBox.IsChecked == true;
+                if (what.Text.Trim().Length == 0 && !fresh) { Ctx.SetStatus("Type what changed first.", true); return; }
                 if (!DateTime.TryParse(when.Text, CultureInfo.CurrentCulture, DateTimeStyles.AssumeLocal, out at)) { Ctx.SetStatus("The time could not be read. Use the same form as the one shown.", true); return; }
                 if (at > DateTime.Now.AddMinutes(1)) { Ctx.SetStatus("The time is in the future.", true); return; }
-                try { NetMarks.Add(at, what.Text); }
+                try { NetMarks.Add(at, what.Text, fresh); }
                 catch (Exception ex) { Ctx.SetStatus("The change could not be saved: " + ex.Message, true); return; }
-                Ctx.SetStatus("Marked. The drop report now compares before and after it.", false);
-                BuildMarks();
+                if (fresh)
+                {
+                    showEarlier = false;
+                    freshBox.IsChecked = false;
+                    Ctx.SetStatus("Started fresh. The drop report and drop counts now start " + NetFresh.When(at) + ", and the report compares before and after it. The monitor's count catches up within 30 seconds.", false);
+                }
+                else Ctx.SetStatus("Marked. The drop report now compares before and after it.", false);
+                AfterMarksChanged();
             };
             what.KeyDown += (s, e) => { if (e.Key == System.Windows.Input.Key.Enter) save(); };
             var saveButton = Ui.Button("Save", save, "Primary");
             saveButton.VerticalAlignment = VerticalAlignment.Bottom;
+            markPanel.Children.Add(freshBox);
             markPanel.Children.Add(Ui.Row(8, Labelled("What changed", whatFrame), Labelled("When", whenFrame), saveButton));
+            if (wasFresh) what.Focus();
 
             var marks = NetMarks.Read();
             if (marks.Count > 0)
@@ -657,16 +682,54 @@ namespace TweakBench.App
                 foreach (var m in marks.OrderByDescending(x => x.Time).Take(10))
                 {
                     var mark = m;
-                    var line = Ui.Text(m.Time.ToString("g", CultureInfo.CurrentCulture) + "  " + m.Text, "Text", false, 12);
+                    var line = Ui.Text(m.Time.ToString("g", CultureInfo.CurrentCulture) + "  " + m.Text + (m.Fresh ? "  (fresh start)" : ""), "Text", false, 12);
                     line.VerticalAlignment = VerticalAlignment.Center;
                     var remove = Ui.Button("Remove", () =>
                     {
                         try { NetMarks.Remove(mark); } catch (Exception ex) { Ctx.SetStatus("Could not remove it: " + ex.Message, true); return; }
-                        BuildMarks();
-                    }, "Link", "Remove this mark (the monitor's records stay)");
+                        AfterMarksChanged();
+                    }, "Link", mark.Fresh ? "Remove this fresh start: the drop report counts from the one before, or from the start of the range (the monitor's records stay)" : "Remove this mark (the monitor's records stay)");
                     markPanel.Children.Add(Ui.Row(10, line, remove));
                 }
             }
+        }
+
+        /// <summary>Start fresh…: opens the mark form with "Start fresh" ticked and the time set to now.</summary>
+        void OpenFresh()
+        {
+            if (freshBox == null) freshBox = new CheckBox();
+            freshBox.IsChecked = true;
+            markPanel.Visibility = Visibility.Visible;
+            BuildMarks();
+        }
+
+        void AfterMarksChanged()
+        {
+            BuildMarks();
+            ShowFreshLine();
+            if (current != null && current.Key == "drop report") LoadMonitorReport();
+        }
+
+        /// <summary>Under the buttons while a fresh start is in effect: since when the report counts, and a switch to show earlier drops again.</summary>
+        void ShowFreshLine()
+        {
+            freshLine.Children.Clear();
+            NetMark fresh = null;
+            if (!Ctx.IsDemo) { try { fresh = NetFresh.Latest(NetMarks.Read(), DateTime.Now); } catch (Exception) { } }
+            if (fresh == null) { freshLine.Visibility = Visibility.Collapsed; showEarlier = false; return; }
+            freshLine.Visibility = Visibility.Visible;
+            var text = Ui.Text((showEarlier ? "Showing earlier drops too. You started fresh " : "Counting drops from your fresh start ") + NetFresh.When(fresh.Time)
+                + (fresh.Text == NetFresh.DefaultText ? "" : " (\"" + fresh.Text + "\")") + ".", "Muted", false, 12, true);
+            text.VerticalAlignment = VerticalAlignment.Center;
+            var toggle = Ui.Button(showEarlier ? "Hide earlier drops" : "Show earlier drops", () =>
+            {
+                showEarlier = !showEarlier;
+                ShowFreshLine();
+                LoadMonitorReport();
+            }, "Link", showEarlier ? "Count only from the fresh start again" : "Include the drops from before the fresh start in the drop report (until you hide them again)");
+            freshLine.Children.Add(text);
+            freshLine.Children.Add(toggle);
+            toggle.Margin = new Thickness(10, 0, 0, 0);
         }
 
         static FrameworkElement Labelled(string label, FrameworkElement control)

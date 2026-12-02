@@ -298,20 +298,25 @@ namespace TweakBench.App
             return report.Count(TweakBench.Tools.CheckStatus.Problem) > 0 ? 2 : 0;
         }
 
-        /// <summary>--network-report [--days N] [file]: what the drop monitor recorded, with likely causes (read-only).</summary>
+        /// <summary>--network-report [--days N] [--all] [file]: what the drop monitor recorded, with likely causes (read-only). Counts from the latest fresh start unless --all.</summary>
         static int RunNetworkReport(string[] args)
         {
             int days = 7;
+            bool all = false;
             string file = null;
             for (int i = 1; i < args.Length; i++)
             {
                 if (args[i] == "--days" && i + 1 < args.Length) { int.TryParse(args[++i], out days); continue; }
+                if (args[i] == "--all") { all = true; continue; }
                 if (!args[i].StartsWith("--", StringComparison.Ordinal)) file = args[i];
             }
             if (days < 1) days = 1;
             DateTime now = DateTime.Now, from = now.AddDays(-days);
-            var report = TweakBench.Tools.NetMonitorReport.Build(TweakBench.Tools.NetMonitorLog.ReadDrops(from), TweakBench.Tools.NetMonitorLog.ReadMinutes(from), from, now);
-            TweakBench.Tools.NetCompare.AddTo(report, TweakBench.Tools.NetCompare.FromLogs(now));
+            System.Collections.Generic.List<TweakBench.Tools.NetDrop> shownDrops;
+            System.Collections.Generic.List<TweakBench.Tools.NetMinute> shownMinutes;
+            DateTime start;
+            var report = TweakBench.Tools.NetFresh.Report(TweakBench.Tools.NetMonitorLog.ReadDrops(from), TweakBench.Tools.NetMonitorLog.ReadMinutes(from), TweakBench.Tools.NetMarks.Read(),
+                TweakBench.Tools.NetCompare.FromLogs(now), from, now, all, out shownDrops, out shownMinutes, out start);
             WriteReport(report.Text("Tweak Bench " + Release.Version + " network drop report, last " + days + " day(s)"), file);
             return 0;
         }
@@ -335,13 +340,18 @@ namespace TweakBench.App
             return report.Count(TweakBench.Tools.CheckStatus.Problem) > 0 ? 2 : 0;
         }
 
-        /// <summary>--network-mark "what changed" [--at "2026-12-01 12:30"]: records a change for the before-and-after comparison. No text lists the marks.</summary>
+        /// <summary>
+        /// --network-mark "what changed" [--at "2026-12-01 12:30"] [--fresh]: records a change for the before-and-after comparison; --fresh also starts
+        /// the drop report and counts afresh from it (text optional then). No text and no --fresh lists the marks.
+        /// </summary>
         static int RunNetworkMark(string[] args)
         {
             string text = null;
+            bool fresh = false;
             DateTime at = DateTime.Now;
             for (int i = 1; i < args.Length; i++)
             {
+                if (args[i] == "--fresh") { fresh = true; continue; }
                 if (args[i] == "--at" && i + 1 < args.Length)
                 {
                     if (!DateTime.TryParse(args[++i], System.Globalization.CultureInfo.CurrentCulture, System.Globalization.DateTimeStyles.AssumeLocal, out at)
@@ -351,14 +361,14 @@ namespace TweakBench.App
                 }
                 if (!args[i].StartsWith("--", StringComparison.Ordinal)) text = args[i];
             }
-            if (text != null)
+            if (text != null || fresh)
             {
                 if (at > DateTime.Now.AddMinutes(1)) { WriteOut("The time is in the future."); return 1; }
-                var mark = TweakBench.Tools.NetMarks.Add(at, text);
-                WriteOut("Marked \"" + mark.Text + "\" at " + mark.Time.ToString("g", System.Globalization.CultureInfo.CurrentCulture) + ".");
+                var mark = TweakBench.Tools.NetMarks.Add(at, text, fresh);
+                WriteOut((fresh ? "Started fresh" : "Marked") + " \"" + mark.Text + "\" at " + mark.Time.ToString("g", System.Globalization.CultureInfo.CurrentCulture) + ".");
             }
             var marks = TweakBench.Tools.NetMarks.Read();
-            WriteOut(marks.Count == 0 ? "No marks." : string.Join(Environment.NewLine, marks.Select(m => m.Time.ToString("g", System.Globalization.CultureInfo.CurrentCulture) + "  " + m.Text)));
+            WriteOut(marks.Count == 0 ? "No marks." : string.Join(Environment.NewLine, marks.Select(m => m.Time.ToString("g", System.Globalization.CultureInfo.CurrentCulture) + "  " + m.Text + (m.Fresh ? "  (fresh start)" : ""))));
             return 0;
         }
 

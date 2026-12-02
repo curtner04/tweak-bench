@@ -95,9 +95,16 @@ namespace TweakBench.Tools
                     r.Checks.AddRange(NetEvents.Analyze(events, from, now, logDays));
                 }
                 catch (Exception ex) { r.Checks.Add(new DiagCheck(History, "Windows network events").Set(CheckStatus.Skipped, "Could not read them: " + ex.Message)); }
-                var drops = NetMonitorLog.ReadDrops(from);
+                NetMark fresh = null;
+                try { fresh = NetFresh.Latest(NetMarks.Read(), now); } catch (Exception) { }
+                DateTime start = NetFresh.Start(fresh, from);
+                var drops = NetFresh.Drops(NetMonitorLog.ReadDrops(start), start);
                 if (drops.Count > 0 || NetMonitorControl.IsRunning())
-                    r.Checks.Add(NetMonitorReport.Overview(drops, NetMonitorLog.ReadMinutes(from), from, now));
+                {
+                    var overview = NetMonitorReport.Overview(drops, NetFresh.Minutes(NetMonitorLog.ReadMinutes(start), start), start, now);
+                    if (start > from) overview.Details.Insert(0, "Counting from your fresh start " + NetFresh.When(start) + ". Earlier drops are in the drop report (Show earlier drops).");
+                    r.Checks.Add(overview);
+                }
             }
             if (ct.IsCancellationRequested) r.Cancelled = true;
             progress("Done", 100);

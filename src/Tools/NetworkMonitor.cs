@@ -449,6 +449,8 @@ namespace TweakBench.Tools
         public int Signal;
         public double RouterMs = -1, InternetMs = -1;
         public int DropsToday;
+        /// <summary>Set when the user started fresh today: DropsToday counts from then, not from midnight.</summary>
+        public string CountFromText = "";
         public string LastError = "";
 
         [ScriptIgnore] public DateTime Updated { get { return NetMonitorLog.ParseTime(UpdatedText); } }
@@ -646,8 +648,8 @@ namespace TweakBench.Tools
             detector.StartGrace(DateTime.Now);
             var status = new NetMonitorStatus { Pid = Process.GetCurrentProcess().Id, Version = version ?? "", StartedText = NetMonitorLog.Stamp(DateTime.Now) };
             try { status.ExePath = Process.GetCurrentProcess().MainModule.FileName; } catch (Exception) { }
-            int dropsToday = NetMonitorLog.ReadDrops(DateTime.Today).Count(d => d.Kind == NetDrop.KindDrop);
-            DateTime today = DateTime.Today;
+            DateTime today = DateTime.Today, countFrom = CountFrom(DateTime.Now);
+            int dropsToday = CountDrops(countFrom);
 
             string adapterId = null;
             bool lastWireless = false;
@@ -722,17 +724,23 @@ namespace TweakBench.Tools
                     }
 
                     detector.Feed(s);
-                    if (now.Date != today) { today = now.Date; dropsToday = 0; }
+                    if (now.Date != today) { today = now.Date; countFrom = CountFrom(now); dropsToday = CountDrops(countFrom); }
                     Annotate(detector, activity);
                     var justFinished = detector.Finished.ToList();
                     recentDrops.AddRange(justFinished);
                     recentDrops.RemoveAll(d => d.Start < now.AddHours(-1));
                     recentMinutes.AddRange(detector.FinishedMinutes);
                     recentMinutes.RemoveAll(m => m.Time < now.AddMinutes(-60));
-                    Save(detector, ref dropsToday);
+                    Save(detector, ref dropsToday, countFrom);
 
-                    // ---- notifications (alerts.json, read every 30 seconds)
-                    if (now >= nextAlertRead) { alertSettings = AlertSettings.Read(); nextAlertRead = now.AddSeconds(30); }
+                    // ---- notifications (alerts.json) and a fresh start (marks.jsonl), read every 30 seconds
+                    if (now >= nextAlertRead)
+                    {
+                        alertSettings = AlertSettings.Read();
+                        var freshFrom = CountFrom(now);
+                        if (freshFrom != countFrom) { countFrom = freshFrom; dropsToday = CountDrops(countFrom); }
+                        nextAlertRead = now.AddSeconds(30);
+                    }
                     if (alertSettings.Drops || alertSettings.Patterns)
                         foreach (var alert in alertPolicy.Step(now, detector.State, detector.Since, justFinished, recentDrops, recentMinutes.Sum(m => m.Blips), alertSettings))
                             if (alertQueue.Count < 5) alertQueue.Enqueue(alert);
@@ -755,6 +763,7 @@ namespace TweakBench.Tools
                         status.RouterMs = double.IsNaN(s.RouterMs) ? -1 : s.RouterMs;
                         status.InternetMs = double.IsNaN(s.InternetMs) ? -1 : s.InternetMs;
                         status.DropsToday = dropsToday;
+                        status.CountFromText = countFrom > today ? NetMonitorLog.Stamp(countFrom) : "";
                         try { AtomicFile.WriteAllText(NetMonitorLog.StatusFile, Json.Serialize(status)); status.LastError = ""; }
                         catch (Exception ex) { status.LastError = ex.Message; }
                         nextStatus = now.AddSeconds(StatusEverySeconds);
@@ -769,7 +778,7 @@ namespace TweakBench.Tools
             }
             detector.Stop(DateTime.Now);
             Annotate(detector, activity);
-            Save(detector, ref dropsToday);
+            Save(detector, ref dropsToday, countFrom);
             status.State = "stopped";
             status.UpdatedText = NetMonitorLog.Stamp(DateTime.Now);
             try { AtomicFile.WriteAllText(NetMonitorLog.StatusFile, Json.Serialize(status)); } catch (Exception) { }
@@ -784,13 +793,26 @@ namespace TweakBench.Tools
             foreach (var m in d.FinishedMinutes) NetActivity.FillMinute(m, activity);
         }
 
-        static void Save(DropDetector d, ref int dropsToday)
+        /// <summary>Where "drops today" starts: midnight, or the user's fresh start if that was later today.</summary>
+        static DateTime CountFrom(DateTime now)
+        {
+            try { return NetFresh.Start(NetFresh.Latest(NetMarks.Read(), now), now.Date); }
+            catch (Exception) { return now.Date; }
+        }
+
+        static int CountDrops(DateTime from)
+        {
+            try { return NetMonitorLog.ReadDrops(from).Count(d => d.Kind == NetDrop.KindDrop && d.Start >= from); }
+            catch (Exception) { return 0; }
+        }
+
+        static void Save(DropDetector d, ref int dropsToday, DateTime countFrom)
         {
             try
             {
                 if (d.Finished.Count > 0)
                 {
-                    dropsToday += d.Finished.Count(x => x.Kind == NetDrop.KindDrop && x.Start.Date == DateTime.Today);
+                    dropsToday += d.Finished.Count(x => x.Kind == NetDrop.KindDrop && x.Start >= countFrom && x.Start.Date == DateTime.Today);
                     NetMonitorLog.Append(NetMonitorLog.DropsFile, d.Finished.Cast<object>());
                     d.Finished.Clear();
                 }
