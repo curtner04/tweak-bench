@@ -1,5 +1,9 @@
 # Tweak Bench changelog
 
+## 1.12.0 - 2026-12-02
+
+- **Updates itself.** When Tweak Bench opens it asks GitHub, in the background, whether a newer version has been published. If so, a banner says "Tweak Bench X is available" with **Update now** and **Not now**. Update now downloads the installer, saves your staged choices like Restart does, closes Tweak Bench, installs the new version silently (no installer windows, never restarts the PC) and opens Tweak Bench again. The next start says whether the update worked, or why not with the installer's log. The network monitor is stopped for the install and starts again with the new version. Only a copy installed with TB-Setup.exe checks and updates; a copy run from a build folder never does. Settings > Updates turns the check off.
+
 ## 1.10.0 - 2026-12-01
 
 - Network health: **Suggested fixes**. After Check my network (and a poor bufferbloat grade), the results start with step-by-step fixes for common, well-understood problems it found: double NAT (with AT&T IP passthrough and Xfinity bridge mode steps, or access point mode for Deco, eero, Netgear, ASUS and others), a weak Wi-Fi signal, 2.4 GHz instead of 5 GHz, a crowded channel, a cable link stuck at 100 Mbps, adapter power saving (Energy-Efficient Ethernet, "Allow the computer to turn off this device") when the link keeps dropping, an old or generic network driver, slow DNS, a lossy cable link to the router, a provider line problem, and smart queueing (SQM) for bufferbloat. Each says why, gives the steps for the router or gateway it recognised, has shortcuts (open the gateway's page, Device Manager, the DNS chooser) and says how to confirm it worked. Works offline; Tweak Bench changes none of it itself. The adapter's driver and power settings are read from the registry, read-only. Fixes are included in Copy report.

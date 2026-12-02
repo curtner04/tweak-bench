@@ -14,6 +14,9 @@ leaves the timing to you.
 The installer puts Tweak Bench in your user profile without asking for administrator rights; Tweak Bench itself asks when it
 opens. If the link says "Not Found", the first installer has not been published yet.
 
+From 1.12.0 an installed Tweak Bench checks for a new version when it opens and offers **Update now**, which installs it silently
+and reopens Tweak Bench (Settings > Updates turns this off). Older versions do not check: run the latest TB-Setup.exe once over them.
+
 ## How it works
 
 1. **See what is set.** Every tweak is a card with a plain title, one sentence on what it does, a "Why" line, a risk badge

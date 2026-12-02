@@ -128,6 +128,8 @@ namespace TweakBench.Core
         public List<string> NotificationTitles = new List<string>();
         /// <summary>Run the network drop monitor in the background ("Tweak Bench.exe --net-monitor", started at sign-in).</summary>
         public bool NetworkMonitor;
+        /// <summary>When Tweak Bench opens, ask GitHub whether a newer version is available (installed copies only).</summary>
+        public bool CheckForUpdates = true;
 
         public static AppSettings Load() { return Load(Paths.SettingsFile); }
 
