@@ -103,9 +103,12 @@ Drive wear and temperature need administrator rights. Command line: `"Tweak Benc
   browser restoring many tabs, and shows whether the router or the line beyond it gives up.
 - **Before and after**: **Mark a change…** notes something you changed (a new router, a setting, a cable) with its time; the drop
   report then compares drops, blips and online time before and after it.
+- **Start fresh**: after a change, **Start fresh…** marks it and makes the drop report, its charts, the network check's drop
+  summary and the monitor's drop count start from then, so earlier drops stop distracting. Nothing is deleted: **Show earlier
+  drops** brings them back, and the before-and-after comparison still uses the whole log.
 
-Command line: `"Tweak Bench.exe" --network-check [file]` and `--network-report [--days N] [file]` (read-only), and
-`--network-mark "what changed" [--at "<date time>"]` to mark a change.
+Command line: `"Tweak Bench.exe" --network-check [file]` and `--network-report [--days N] [--all] [file]` (read-only), and
+`--network-mark "what changed" [--at "<date time>"] [--fresh]` to mark a change (and start fresh).
 
 ## Event viewer
 
@@ -186,9 +189,9 @@ installed apps and Windows features are not repeated automatically.
 | `--changelog` | Prints the changelog |
 | `--audit [file]` | Read-only report of every tweak's state on this PC |
 | `--network-check [file]` | Network health check as text (read-only; exit code 2 when a problem was found) |
-| `--network-report [--days N] [file]` | What the drop monitor recorded, with likely causes |
+| `--network-report [--days N] [--all] [file]` | What the drop monitor recorded, with likely causes; from the latest fresh start unless `--all` |
 | `--network-bufferbloat [file]` / `--network-burst [N] [file]` | The stress tests as text (they send real traffic; exit code 2 on a problem) |
-| `--network-mark ["what changed"] [--at "<date time>"]` | Marks a change for the before-and-after comparison; lists the marks |
+| `--network-mark ["what changed"] [--at "<date time>"] [--fresh]` | Marks a change for the before-and-after comparison (`--fresh` also starts fresh); lists the marks |
 | `--net-monitor` | The background drop monitor itself (no window; started by the Network health switch and at sign-in) |
 | `--no-elevate` | Opens without asking for administrator rights |
 | `--render <folder> [--theme light\|dark]` | Development: renders every page from demo data to PNG files; never touches the PC |

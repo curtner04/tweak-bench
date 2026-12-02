@@ -22,6 +22,7 @@ namespace TweakBench.Tests
             DoubleNat(t);
             Blips(t);
             BeforeAfter(t);
+            FreshStart(t);
             LoadTests(t);
             Alerts(t);
             Gateways(t);
@@ -391,6 +392,74 @@ namespace TweakBench.Tests
                 r.Checks.Add(new DiagCheck("A", "Next"));
                 NetCompare.AddTo(r, new List<DiagCheck> { new DiagCheck(NetCompare.Area, "x") });
                 t.Equal(NetCompare.Area, r.Checks[1].Area, "comparison right after the overview");
+            }
+            finally { Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", old); }
+        }
+
+        static void FreshStart(T t)
+        {
+            // Two days monitored: a blip every 10 minutes on day one and 10 provider drops after the cable was marked, then a fresh start, then 1 drop and no blips.
+            var fresh = new NetMark { Time = T0.AddDays(1), Text = NetFresh.DefaultText, Fresh = true };
+            var plain = new NetMark { Time = T0.AddHours(12), Text = "New cable" };
+            var marks = new List<NetMark> { plain, fresh };
+            var minutes = new List<NetMinute>();
+            for (int i = 0; i < 48 * 60; i++) minutes.Add(new NetMinute { Time = T0.AddMinutes(i), Samples = 60, InternetOk = 60, InternetAvg = 20, Blips = i < 24 * 60 && i % 10 == 0 ? 1 : 0 });
+            var drops = new List<NetDrop>();
+            for (int i = 0; i < 10; i++) drops.Add(new NetDrop { Kind = NetDrop.KindDrop, Start = T0.AddHours(i + 12.5), End = T0.AddHours(i + 12.5).AddSeconds(10), Seconds = 10, Cause = NetDrop.CauseProvider });
+            drops.Add(new NetDrop { Kind = NetDrop.KindSlow, Start = T0.AddHours(20), End = T0.AddHours(20).AddSeconds(8), Seconds = 8, Cause = NetDrop.CauseUpstreamSlow });
+            drops.Add(new NetDrop { Kind = NetDrop.KindDrop, Start = T0.AddHours(30), End = T0.AddHours(30).AddSeconds(10), Seconds = 10, Cause = NetDrop.CauseRouter });
+            DateTime now = T0.AddDays(2), from = T0;
+
+            t.Check(NetFresh.Latest(marks, now) == fresh, "the fresh start, not the plain mark");
+            t.Check(NetFresh.Latest(new List<NetMark> { plain }, now) == null, "a plain mark is not a fresh start");
+            t.Check(NetFresh.Latest(marks, T0.AddHours(20)) == null, "a fresh start in the future does not count yet");
+            t.Equal(T0.AddDays(1), NetFresh.Start(fresh, from), "counts from the fresh start");
+            t.Equal(T0.AddDays(1).AddHours(6), NetFresh.Start(fresh, T0.AddDays(1).AddHours(6)), "a range that starts later is not widened");
+
+            var comparisons = NetCompare.Recent(marks, drops, minutes, now);
+            List<NetDrop> shownDrops; List<NetMinute> shownMinutes; DateTime start;
+            var r = NetFresh.Report(drops, minutes, marks, comparisons, from, now, false, out shownDrops, out shownMinutes, out start);
+            t.Equal(T0.AddDays(1), start, "report starts at the fresh start");
+            t.Equal(1, shownDrops.Count, "only the drop after the fresh start");
+            t.Equal(24 * 60, shownMinutes.Count, "only the minutes after the fresh start");
+            t.Check(r.Checks[0].Name == "Drops recorded" && r.Checks[0].Summary.StartsWith("1 drop"), "overview counts 1 drop: " + r.Checks[0].Summary);
+            t.Check(!r.Checks.Any(c => c.Name == "Short blips" && c.Status != CheckStatus.Good), "no blips after the fresh start");
+            t.Check(!r.Checks.Any(c => c.Name == "Slow spells"), "the earlier slow spell is left out");
+            t.Equal("Started fresh", r.Checks[1].Name, "the note comes right after the overview");
+            t.Check(r.Checks[1].Summary.Contains("10 drops, 144 blips and 1 slow spell(s)") && r.Checks[1].Summary.Contains("Nothing was deleted"), "says what is left out: " + r.Checks[1].Summary);
+            var compared = r.Checks.Where(c => c.Area == NetCompare.Area).ToList();
+            t.Equal(2, compared.Count, "both marks still compared");
+            t.Equal(CheckStatus.Good, compared[0].Status, "the fresh start's comparison uses the drops before it (" + compared[0].Summary + ")");
+            t.Check(compared[0].Details[0].Contains(" 10 drop(s)"), "before the fresh start has its drops: " + compared[0].Details[0]);
+
+            var all = NetFresh.Report(drops, minutes, marks, comparisons, from, now, true, out shownDrops, out shownMinutes, out start);
+            t.Equal(from, start, "Show earlier drops: the whole range");
+            t.Equal(drops.Count, shownDrops.Count, "every drop shown");
+            t.Check(all.Checks[0].Summary.StartsWith("11 drops"), "overview counts them all: " + all.Checks[0].Summary);
+            t.Check(all.Checks[1].Name == "Started fresh" && all.Checks[1].Summary.Contains("Earlier drops are shown too"), "the note says earlier drops are shown");
+
+            var plainOnly = NetFresh.Report(drops, minutes, new List<NetMark> { plain }, new List<DiagCheck>(), from, now, false, out shownDrops, out shownMinutes, out start);
+            t.Equal(from, start, "no fresh start: the whole range");
+            t.Check(!plainOnly.Checks.Any(c => c.Name == "Started fresh"), "no note without a fresh start");
+            t.Check(NetFresh.Note(fresh, drops, minutes, T0.AddDays(1).AddHours(1), false) == null, "no note when the fresh start is before the range");
+
+            string old = Environment.GetEnvironmentVariable("TWEAKBENCH_DATA");
+            try
+            {
+                Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", Path.Combine(t.TempFolder(), "fresh"));
+                var a = NetMarks.Add(DateTime.Now.AddHours(-1), "  ", true);
+                var b = NetMarks.Add(DateTime.Now.AddHours(-1), "Turned off EEE", true);
+                NetMarks.Add(DateTime.Now.AddHours(-3), "New cable");
+                var back = NetMarks.Read();
+                t.Equal(3, back.Count, "three marks");
+                t.Check(back.Count(m => m.Fresh) == 2 && !back[0].Fresh, "fresh flag kept in marks.jsonl");
+                t.Equal(NetFresh.DefaultText, a.Text, "empty text: \"Started fresh\"");
+                NetMarks.Remove(a);
+                back = NetMarks.Read();
+                t.Check(back.Count == 2 && back.Any(m => m.Text == b.Text && m.Fresh), "removing one fresh start leaves the others");
+                t.Check(!TweakBench.Core.Json.Serialize(new NetMark { Text = "x" }).Contains("\"Time\""), "Time is not written twice");
+                var legacy = TweakBench.Core.Json.Deserialize<NetMark>("{\"TimeText\":\"2026-12-01T12:30:00.000-05:00\",\"Text\":\"Old mark\"}");
+                t.Check(legacy != null && !legacy.Fresh, "marks saved before 1.13.0 read as plain marks");
             }
             finally { Environment.SetEnvironmentVariable("TWEAKBENCH_DATA", old); }
         }
