@@ -1,5 +1,10 @@
 # Tweak Bench changelog
 
+## 1.11.0 - 2026-12-01
+
+- Event viewer: the events behind a problem ("Show the events behind this") are now listed **newest first**, like the All events tab. Copy report lists them the same way. Problems themselves stay most serious first.
+- **Acknowledge**: each problem on What matters has an Acknowledge button next to its label. An acknowledged problem keeps its card, shrunk to the title line (what, when, category). Press Acknowledged to open it again. If the same problem happens again after you acknowledged it, the card opens again by itself. Acknowledgements are kept in data\event-acks.json, so they survive restarts.
+
 ## 1.10.1 - 2026-12-01
 
 - Network health: **Hide** no longer throws a result away. Hidden results stay above the results area as **Show network check**, **Show drop report** and so on, until a new run replaces them.
