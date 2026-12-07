@@ -157,6 +157,21 @@ namespace TweakBench.App
                 win.Height = Height;
                 Settle(win);
             });
+            step("resources", () =>
+            {
+                window.Navigate("resources");
+                var page = window.Pages.OfType<ResourcesPage>().First();
+                page.SelectTab(false);
+                Settle(win);
+                shot("38-resources-now");
+                page.SelectTab(true);
+                win.Height = 1700;
+                Settle(win);
+                shot("39-resources-timeline");
+                win.Height = Height;
+                page.SelectTab(false);
+                Settle(win);
+            });
             step("events", () =>
             {
                 window.Navigate("events");

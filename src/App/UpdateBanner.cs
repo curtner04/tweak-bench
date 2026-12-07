@@ -136,6 +136,7 @@ namespace TweakBench.App
                 // The new version starts it again when it opens (the setting is unchanged).
                 bool monitorStopped = NetMonitorControl.Quit(5000);
                 if (!monitorStopped) AppLog.Warn("Update: the network monitor did not stop within 5 seconds.");
+                if (!ResourceRecorderControl.Quit(5000)) AppLog.Warn("Update: the resource recorder did not stop within 5 seconds.");
                 ctx.OnUi(() => Finish(target, setup));
             });
         }
@@ -162,6 +163,7 @@ namespace TweakBench.App
             {
                 AppLog.Error("Update could not start", ex);
                 NetworkHealthPage.EnsureOnStart(ctx);
+                ResourcesPage.EnsureOnStart(ctx);
                 Failed("The update could not start: " + ex.Message);
             }
         }

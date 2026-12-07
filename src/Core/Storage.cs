@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -132,6 +132,10 @@ namespace TweakBench.Core
         public bool CheckForUpdates = true;
         /// <summary>GPU power limit page: keep the limits below default in the startup task (\Tweak Bench\GPU power limits).</summary>
         public bool GpuPowerAtStartup;
+        /// <summary>Record which apps use the processor, graphics cards and memory in the background ("Tweak Bench.exe --resource-recorder", started at sign-in).</summary>
+        public bool ResourceRecorder;
+        /// <summary>How many days of resource recordings to keep (7 to 365).</summary>
+        public int ResourceKeepDays = 30;
 
         public static AppSettings Load() { return Load(Paths.SettingsFile); }
 
@@ -159,6 +163,7 @@ namespace TweakBench.Core
             PendingOn = Clean(PendingOn); PendingOff = Clean(PendingOff); PendingInstall = Clean(PendingInstall); PendingRemove = Clean(PendingRemove);
             if (NotificationSpot != null) NotificationSpot.Normalize();
             NotificationTitles = CleanTitles(NotificationTitles);
+            if (ResourceKeepDays < 7 || ResourceKeepDays > 365) ResourceKeepDays = 30;
         }
 
         /// <summary>Trimmed, not blank, no duplicates (ignoring case), each at most 200 characters, at most 20 titles.</summary>
