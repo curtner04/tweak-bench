@@ -89,6 +89,7 @@ namespace TweakBench.App
             Pages.Add(new EventsPage(Ctx));
             Pages.Add(new DiagnosticsPage(Ctx));
             Pages.Add(new NetworkHealthPage(Ctx));
+            Pages.Add(new ResourcesPage(Ctx));
             Pages.Add(new GpuPowerPage(Ctx));
             Pages.Add(new HistoryPage(Ctx, Model, OpenReview));
             searchPage = new SearchPage(Ctx, Model);
@@ -357,7 +358,7 @@ namespace TweakBench.App
             nav.Children.Add(NavCaption("TWEAKS"));
             foreach (Category c in Catalog.Categories) AddNav(nav, c.Id);
             nav.Children.Add(NavCaption("TOOLS"));
-            foreach (string id in new[] { "apps", "install", "features", "repair", "events", "diagnostics", "network-health", "gpu-power" }) AddNav(nav, id);
+            foreach (string id in new[] { "apps", "install", "features", "repair", "events", "diagnostics", "network-health", "resources", "gpu-power" }) AddNav(nav, id);
             var gap = new Border { Height = 8 };
             nav.Children.Add(gap);
             AddNav(nav, "history");
@@ -527,6 +528,7 @@ namespace TweakBench.App
             UpdatePendingBar();
             NotificationPanel.EnsureOnStart(Ctx);
             NetworkHealthPage.EnsureOnStart(Ctx);
+            ResourcesPage.EnsureOnStart(Ctx);
             if (!SkipAutoRefresh) updateBanner.Start();
         }
 

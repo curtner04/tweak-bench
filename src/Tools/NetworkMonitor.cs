@@ -501,7 +501,7 @@ namespace TweakBench.Tools
         public static string MutexName { get { return @"Local\TweakBench.NetworkMonitor" + Suffix(); } }
         public static string QuitEventName { get { return @"Local\TweakBench.NetworkMonitor" + Suffix() + ".Quit"; } }
 
-        static string Suffix()
+        internal static string Suffix()
         {
             string over = Environment.GetEnvironmentVariable("TWEAKBENCH_DATA");
             if (string.IsNullOrWhiteSpace(over)) return "";

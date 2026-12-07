@@ -69,6 +69,8 @@ namespace TweakBench.App
                 if (args.Length > 0 && args[0] == "--event-report") return RunEventReport(args);
                 if (args.Length > 0 && args[0] == "--diagnose") return RunDiagnose(args);
                 if (args.Length > 0 && args[0] == TweakBench.Tools.NetMonitorControl.Argument) return RunNetMonitor();
+                if (args.Length > 0 && args[0] == TweakBench.Tools.ResourceRecorderControl.Argument) return RunResourceRecorder();
+                if (args.Length > 0 && args[0] == "--resource-report") return RunResourceReport(args);
                 if (args.Length > 0 && args[0] == "--network-check") return RunNetworkCheck(args);
                 if (args.Length > 0 && args[0] == "--network-report") return RunNetworkReport(args);
                 if (args.Length > 0 && args[0] == "--network-mark") return RunNetworkMark(args);
@@ -287,6 +289,51 @@ namespace TweakBench.App
         {
             try { return TweakBench.Tools.NetMonitor.Run(Release.Version); }
             catch (Exception ex) { AppLog.Error("Network monitor stopped", ex); return 1; }
+        }
+
+        /// <summary>--resource-recorder: the background resource recorder (no window). It never shows a message: errors go to the log.</summary>
+        static int RunResourceRecorder()
+        {
+            try { return TweakBench.Tools.ResourceRecorder.Run(Release.Version); }
+            catch (Exception ex) { AppLog.Error("Resource recorder stopped", ex); return 1; }
+        }
+
+        /// <summary>
+        /// --resource-report [--hours N] [--at "2026-12-07 15:02" [--minutes N]] [file]: what the resource recorder saw (read-only). --at looks at
+        /// N minutes either side of a moment (default 10); otherwise the last N hours (default 24).
+        /// </summary>
+        static int RunResourceReport(string[] args)
+        {
+            double hours = 24, minutes = 10;
+            DateTime? at = null;
+            string file = null;
+            for (int i = 1; i < args.Length; i++)
+            {
+                if (args[i] == "--hours" && i + 1 < args.Length) { double.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out hours); continue; }
+                if (args[i] == "--minutes" && i + 1 < args.Length) { double.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out minutes); continue; }
+                if (args[i] == "--at" && i + 1 < args.Length)
+                {
+                    DateTime t;
+                    if (!DateTime.TryParse(args[++i], CultureInfo.CurrentCulture, DateTimeStyles.AssumeLocal, out t) && !DateTime.TryParse(args[i], CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out t))
+                    { WriteOut("Could not read the time \"" + args[i] + "\"."); return 1; }
+                    at = t;
+                    continue;
+                }
+                if (!args[i].StartsWith("--", StringComparison.Ordinal)) file = args[i];
+            }
+            hours = Math.Max(0.1, Math.Min(24 * 400, hours));
+            minutes = Math.Max(1, Math.Min(24 * 60, minutes));
+            DateTime from = at.HasValue ? at.Value.AddMinutes(-minutes) : DateTime.Now.AddHours(-hours);
+            DateTime to = at.HasValue ? at.Value.AddMinutes(minutes) : DateTime.Now;
+            var records = TweakBench.Tools.ResourceLog.Read(from, to);
+            string text = TweakBench.Tools.ResourceTimeline.Report(records, from, to, "Tweak Bench " + Release.Version + " resource report");
+            if (at.HasValue)
+            {
+                var near = records.OrderBy(r => Math.Abs((r.Time - at.Value).TotalSeconds)).FirstOrDefault();
+                if (near != null) text += Environment.NewLine + "Closest reading to " + at.Value.ToString("T", CultureInfo.CurrentCulture) + ":" + Environment.NewLine + string.Join(Environment.NewLine, TweakBench.Tools.ResourceTimeline.Describe(near));
+            }
+            WriteReport(text, file);
+            return 0;
         }
 
         /// <summary>--network-check [file]: the Network health page's check as text (read-only). Exit code 2 when a problem was found.</summary>

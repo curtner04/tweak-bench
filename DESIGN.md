@@ -358,6 +358,25 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
 - **Page**: toolbar (Check my network, Stop, Copy report, Choose DNS… = Network page), the monitor card (switch, live status from
   `status.json` every 2 s, report range, Show drop report, Mark a change…, Open log folder) and results drawn by `DiagnosticsPage.RenderChecks`.
 
+## What's using my PC (src\Tools\Resource*.cs, src\App\Pages\Resources*.cs)
+
+- **Sampler** (`ResourceSampler.cs`): one `NtQuerySystemInformation(SystemProcessInformation)` call per sample gives every
+  process's CPU time, private memory, parent and start time; the idle process gives total CPU. Per-process GPU load and VRAM come
+  from the PDH counters `\GPU Engine(*)\Utilization Percentage` and `\GPU Process Memory(*)\Dedicated Usage` (sum per engine type,
+  then the busiest engine per adapter); DXGI maps adapter LUIDs to names and NVML gives each NVIDIA card's watts, limit and load.
+  `ResourceNames.Group` folds processes into apps: same image name, and hosted helpers (WebView2 and similar) count under their
+  parent. Names come from a small Windows map, then `NetActivity.FriendlyName`, then the file description.
+- **Advice and ending**: `ResourceAdvice.Now` (pure) turns a sample into findings. `ProcessEnder` checks the start time before it
+  ends a process, so a reused pid is never hit, and refuses itself, pid 4 and below, and `ResourceNames.CannotEnd`.
+- **Recorder** (`ResourceRecorder.cs`): `--resource-recorder` runs before the app's instance mutex, like the network monitor
+  (mutex `Local\TweakBench.ResourceRecorder` plus the data-folder suffix, quit event, HKCU Run value, EcoQoS). Power is read every
+  second and averaged; a record is written every 5 s. Off by default (`AppSettings.ResourceRecorder`).
+- **Format**: `Logs\resources\resources-yyyy-MM-dd.tsv`, one `r1` line per record (time, CPU, memory, cards, then the top apps by
+  CPU, GPU, VRAM and memory). Past days are gzipped; `ResourceLog.Tidy` keeps `ResourceKeepDays` (7 to 365, default 30) and at most
+  1 GB, never touching today. `Append` repairs a cut-off last line.
+- **Timeline** (`ResourceTimeline`, pure): buckets, top apps, busiest moments, gaps and the text report used by the page, Copy report
+  and `--resource-report [--hours N] [--at TIME [--minutes N]]`. `ResourceChart` draws card power plus stacked CPU, GPU and memory
+  lanes on one time axis.
 ## GPU power limit (src\Tools\GpuPower.cs, src\App\Pages\GpuPowerPage.cs)
 
 - Reads `nvidia-smi --query-gpu=index,name,uuid,power.draw,power.limit,power.default_limit,power.min_limit,power.max_limit

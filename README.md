@@ -51,6 +51,7 @@ for you to install them, so it does not restart for them on its own; install onc
 | Event viewer | What Windows logged, in plain words: "What matters" (crashes, freezes, restarts that did not come back, hardware, graphics, disk and app problems, each explained with a likely cause and what to do), start-ups and shutdowns, and every event with filters |
 | Network health | Check my network: Wi-Fi signal and channel, router, internet and DNS tested separately, with where the trouble is and what to do, plus Windows' record of recent drops. Drop monitor: logs every drop and blip in the background with its likely cause, and compares before and after changes you mark. Double NAT check |
 | Diagnostics | Run diagnostic: graphics card (device status, NVIDIA sensors, driver resets and Xid errors), memory and processor load tests, drive health, battery wear, device problems and stability. Watch while you play: samples an NVIDIA card every second under load |
+| What's using my PC | Right now: apps (their processes added up) by processor, graphics card and memory use, with each card's power, plain findings and an End button. Timeline: an optional background recorder notes card power every second and the busiest apps every 5 seconds, so after a UPS alarm or a freeze you can look back at what ran; kept 30 days by default |
 | GPU power limit | Cap the most power each NVIDIA card may draw (per card or all cards at once, as a share of the default), with live draw, reset to default, and an optional start-up task that sets the limits again after a restart. Needs administrator rights; uses nvidia-smi from the NVIDIA driver |
 | History | Every change with its previous values, undo per change or per batch, and saved profiles |
 
@@ -61,6 +62,19 @@ battery capacity and the last 30 days of logs, asks `nvidia-smi` for NVIDIA card
 and runs every processor thread at full load for 30 seconds checking each answer. **Watch while you play** samples an NVIDIA card
 every second while a game or benchmark runs, because a failing card usually only misbehaves under load. Nothing on the PC is changed.
 Drive wear and temperature need administrator rights. Command line: `"Tweak Bench.exe" --diagnose [--quick] [--watch SECONDS] [file]`.
+
+## What's using my PC
+
+**What's using my PC** (under Tools) has two tabs. **Right now** reads every process every 2 seconds (the same counters Task Manager uses,
+no administrator rights) and adds each app's processes up: processor share of the whole CPU, graphics (the busiest engine of the busiest card,
+with which card), private memory and video memory, plus each NVIDIA card's power draw and load from NVML (nvml.dll, part of the NVIDIA driver).
+**End** closes an app's processes after asking; parts of Windows are never offered.
+
+**Timeline** shows what the background recorder saw. It runs `"Tweak Bench.exe" --resource-recorder` without a window or administrator rights,
+one copy, started at sign-in by a `Tweak Bench Resource Recorder` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Every second it
+reads card power; every 5 seconds it writes one line with the totals, each card (average and highest watts, load) and the apps that used the most
+processor, graphics or memory to `%LOCALAPPDATA%\Tweak Bench\logs\resources\resources-<date>.tsv`. Finished days are compressed (`.tsv.gz`), kept
+30 days by default and never more than 1 GB in all. Command line: `"Tweak Bench.exe" --resource-report [--hours N] [--at "15:02" [--minutes N]] [file]`.
 
 ## Network health
 
