@@ -130,6 +130,8 @@ namespace TweakBench.Core
         public bool NetworkMonitor;
         /// <summary>When Tweak Bench opens, ask GitHub whether a newer version is available (installed copies only).</summary>
         public bool CheckForUpdates = true;
+        /// <summary>GPU power limit page: keep the limits below default in the startup task (\Tweak Bench\GPU power limits).</summary>
+        public bool GpuPowerAtStartup;
 
         public static AppSettings Load() { return Load(Paths.SettingsFile); }
 

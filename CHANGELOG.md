@@ -1,5 +1,10 @@
 # Tweak Bench changelog
 
+## 1.14.0 - 2026-12-07
+
+- New tool page: **GPU power limit**. It caps the most power each NVIDIA graphics card may draw, for when a heavy job (an AI model, rendering, a long benchmark) overloads a UPS or a power supply, or makes the PC hot and loud. Each card shows what it draws now (updated every 2 seconds), its current and default limit and the range NVIDIA allows, with a slider or a number in watts, **Apply** and **Reset to default**. **All NVIDIA cards** sets every card to a share of its default at once (a card never goes below its lowest allowed limit) and shows the total draw and limits together. Needs administrator rights; uses nvidia-smi, which comes with the NVIDIA driver. Other graphics (AMD, Intel) are listed as not supported.
+- **Set these limits again every time Windows starts**: the NVIDIA driver forgets a limit on restart, so this optional switch adds a Task Scheduler task (\Tweak Bench\GPU power limits) that runs nvidia-smi from the Windows folder as SYSTEM after start-up and after each sign-in. Turning it off removes the task.
+
 ## 1.13.0 - 2026-12-02
 
 - Network health: **Start fresh**. After you change something (a router setting, a cable, a driver), **Start fresh…** on the drop monitor card marks the change and makes the drop report count from then on, so drops from before it stop distracting. The report's counts, causes, blips, slow spells, event list and activity chart all start at the fresh start, and so do the network check's "Drops recorded" and the monitor's "drops today" line ("drops since you started fresh"). Nothing is deleted: a line under the buttons says since when it counts, with **Show earlier drops** (and **Hide earlier drops**) to switch, and the report says how many drops and blips it leaves out. The fresh start is also a marked change, so the before-and-after comparison, which still reads the whole log, shows whether the change helped. Remove it from the marked changes to undo it. Also `--network-mark --fresh` and `--network-report --all`.

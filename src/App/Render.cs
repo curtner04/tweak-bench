@@ -115,7 +115,7 @@ namespace TweakBench.App
             });
             step("history", () => { window.Navigate("history"); Settle(win); shot("21-history"); });
             step("profiles", () => ShowProfiles(window, win, shot));
-            foreach (string id in new[] { "apps", "install", "features", "repair" })
+            foreach (string id in new[] { "apps", "install", "features", "repair", "gpu-power" })
             {
                 string pageId = id;
                 step("tool " + pageId, () => { window.Navigate(pageId); Settle(win); shot("30-" + pageId); });

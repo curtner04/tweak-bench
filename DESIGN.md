@@ -358,6 +358,20 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
 - **Page**: toolbar (Check my network, Stop, Copy report, Choose DNS… = Network page), the monitor card (switch, live status from
   `status.json` every 2 s, report range, Show drop report, Mark a change…, Open log folder) and results drawn by `DiagnosticsPage.RenderChecks`.
 
+## GPU power limit (src\Tools\GpuPower.cs, src\App\Pages\GpuPowerPage.cs)
+
+- Reads `nvidia-smi --query-gpu=index,name,uuid,power.draw,power.limit,power.default_limit,power.min_limit,power.max_limit
+  --format=csv,noheader,nounits` through `ISystem.Run` (tests use MemorySystem). Sets a limit with `nvidia-smi -i <uuid> -pl <watts>`
+  (administrator); cards are addressed by UUID, never by index, and whole watts inside the driver's min/max are the only values sent.
+  Above-default values need a confirmation. Reset = `-pl <default>` (nvidia-smi has no reset switch).
+- "All NVIDIA cards" applies a share of each default (100% to 50%), clamped to each card's minimum. The page polls every 2 s while
+  visible (not marked busy); per-card controls are kept while the set of cards is unchanged, so a slider being dragged is not reset.
+- Start-up: the driver forgets limits on restart. `AppSettings.GpuPowerAtStartup` keeps the task `\Tweak Bench\GPU power limits`
+  (Task Scheduler XML via `schtasks /create /xml`, SYSTEM, boot + 1 min and any sign-in + 30 s, one Exec of nvidia-smi from the Windows
+  folder per card below default) in step after every change; no card below default = the task is deleted. The task is read back from
+  `schtasks /query /xml` to show what runs. It is hardware-specific (card UUIDs), so Export / import carries only the setting.
+- AMD/Intel adapters (WMI `Win32_VideoController`) are listed as not supported.
+
 ## Notification pop-up position (src\Notify, helper)
 
 No Windows setting or API positions toast pop-ups, so a separate helper moves the window after Windows places it.

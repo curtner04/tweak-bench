@@ -51,6 +51,7 @@ for you to install them, so it does not restart for them on its own; install onc
 | Event viewer | What Windows logged, in plain words: "What matters" (crashes, freezes, restarts that did not come back, hardware, graphics, disk and app problems, each explained with a likely cause and what to do), start-ups and shutdowns, and every event with filters |
 | Network health | Check my network: Wi-Fi signal and channel, router, internet and DNS tested separately, with where the trouble is and what to do, plus Windows' record of recent drops. Drop monitor: logs every drop and blip in the background with its likely cause, and compares before and after changes you mark. Double NAT check |
 | Diagnostics | Run diagnostic: graphics card (device status, NVIDIA sensors, driver resets and Xid errors), memory and processor load tests, drive health, battery wear, device problems and stability. Watch while you play: samples an NVIDIA card every second under load |
+| GPU power limit | Cap the most power each NVIDIA card may draw (per card or all cards at once, as a share of the default), with live draw, reset to default, and an optional start-up task that sets the limits again after a restart. Needs administrator rights; uses nvidia-smi from the NVIDIA driver |
 | History | Every change with its previous values, undo per change or per batch, and saved profiles |
 
 ## Diagnostics
