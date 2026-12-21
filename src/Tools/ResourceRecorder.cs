@@ -106,12 +106,15 @@ namespace TweakBench.Tools
                 var p = f[i].Split('|');
                 if (p.Length == 3 && p[0] == "net") { r.NetDown = D(p[1]); r.NetUp = D(p[2]); continue; }
                 if (p.Length < 8) continue;
-                var a = new AppRecord { Key = p[0], Name = p[1], Cpu = Z(D(p[2])), Gpu = Z(D(p[3])), Card = p[4], MemMb = L(p[5]), VramMb = L(p[6]), Procs = (int)L(p[7]) };
+                var a = new AppRecord { Key = p[0], Name = p[1], Cpu = Z(D(p[2])), Gpu = Z(D(p[3])), Card = p[4], MemMb = L(p[5]), VramMb = Vram(L(p[6])), Procs = (int)L(p[7]) };
                 if (p.Length >= 10) { a.NetDown = Z(D(p[8])); a.NetUp = Z(D(p[9])); }
                 r.Apps.Add(a);
             }
             return r;
         }
+
+        /// <summary>Recordings before 1.21.1 could hold impossible video memory (see <see cref="GpuCounters.Smaller"/>): more than 128 GB counts as not known.</summary>
+        static long Vram(long mb) { return mb > 128 * 1024 ? 0 : mb; }
 
         static double Z(double v) { return double.IsNaN(v) ? 0 : v; }
 

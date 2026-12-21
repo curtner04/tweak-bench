@@ -277,8 +277,8 @@ namespace TweakBench.Tools
     }
 
     /// <summary>
-    /// Graphics use per process from Windows' own counters (\GPU Engine(*)\Utilization Percentage and \GPU Process Memory(*)\Dedicated Usage,
-    /// which Task Manager reads too), through PDH. No administrator rights. The first read of a query has no percentages yet.
+    /// Graphics use per process from Windows' own counters (\GPU Engine(*)\Utilization Percentage and \GPU Process Memory(*)\Dedicated Usage
+    /// and Local Usage), through PDH. No administrator rights. The first read of a query has no percentages yet.
     /// </summary>
     public sealed class GpuCounters : IDisposable
     {
@@ -291,7 +291,7 @@ namespace TweakBench.Tools
         const uint FmtDouble = 0x200, FmtNoCap100 = 0x8000;
         const int PdhMoreData = unchecked((int)0x800007D2);
 
-        IntPtr query, engines, memory;
+        IntPtr query, engines, memory, resident;
 
         GpuCounters() { }
 
@@ -304,13 +304,14 @@ namespace TweakBench.Tools
                 if (PdhOpenQueryW(null, IntPtr.Zero, out g.query) != 0) return null;
                 if (PdhAddEnglishCounterW(g.query, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out g.engines) != 0) { g.Dispose(); return null; }
                 if (PdhAddEnglishCounterW(g.query, @"\GPU Process Memory(*)\Dedicated Usage", IntPtr.Zero, out g.memory) != 0) g.memory = IntPtr.Zero;
+                if (PdhAddEnglishCounterW(g.query, @"\GPU Process Memory(*)\Local Usage", IntPtr.Zero, out g.resident) != 0) g.resident = IntPtr.Zero;
                 PdhCollectQueryData(g.query);
                 return g;
             }
             catch (Exception) { g.Dispose(); return null; }
         }
 
-        /// <summary>Reads both counters (instance name = value). Empty lists when nothing is ready yet.</summary>
+        /// <summary>Reads graphics use and video memory (instance name = value). Empty lists when nothing is ready yet.</summary>
         public void Read(out List<KeyValuePair<string, double>> engineItems, out List<KeyValuePair<string, double>> memoryItems)
         {
             engineItems = new List<KeyValuePair<string, double>>();
@@ -318,6 +319,7 @@ namespace TweakBench.Tools
             if (query == IntPtr.Zero || PdhCollectQueryData(query) != 0) return;
             engineItems = Items(engines, FmtDouble | FmtNoCap100);
             if (memory != IntPtr.Zero) memoryItems = Items(memory, FmtDouble | FmtNoCap100);
+            if (resident != IntPtr.Zero) memoryItems = Smaller(memoryItems, Items(resident, FmtDouble | FmtNoCap100));
         }
 
         static List<KeyValuePair<string, double>> Items(IntPtr counter, uint format)
@@ -421,6 +423,19 @@ namespace TweakBench.Tools
                 result[luid] = Math.Max(v, Math.Min(100, kv.Value));
             }
             return result;
+        }
+
+        /// <summary>
+        /// The smaller of the two video memory counters for each process and card. Windows' Dedicated Usage can keep growing for a program that
+        /// runs for days (terabytes on a 32 GB card; Task Manager shows the same number), while Local Usage is what is really on the card. On
+        /// built-in graphics it is the other way round: Local Usage includes ordinary memory. An instance missing from the second list is kept.
+        /// </summary>
+        public static List<KeyValuePair<string, double>> Smaller(List<KeyValuePair<string, double>> dedicated, List<KeyValuePair<string, double>> local)
+        {
+            var other = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in local) other[kv.Key] = kv.Value;
+            double v;
+            return dedicated.Select(kv => other.TryGetValue(kv.Key, out v) && v < kv.Value ? new KeyValuePair<string, double>(kv.Key, v) : kv).ToList();
         }
 
         /// <summary>Dedicated video memory per process, all cards added up (bytes).</summary>
