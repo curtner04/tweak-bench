@@ -1,5 +1,10 @@
 # Tweak Bench changelog
 
+## 1.21.0 - 2026-12-21
+
+- What's using my PC: a **Network** column. It shows how much each app downloads and uploads right now, in Mbps with its processes added up; point at a number for each direction. Click the heading to sort by it, **Details** shows it per process, and the line at the top shows what the whole PC downloads and uploads. It needs Windows 11 version 24H2 or later. Windows only tells an administrator about its own services, so those show a dash unless Tweak Bench runs as administrator. Traffic between two programs on this PC counts for both. To make room, the video memory heading now says VRAM.
+- The timeline records network use too: a network chart by app under the memory chart, and the numbers in the details of a moment and in the reports. Recordings made before this version stay readable and have no network numbers. The background recorder needs no new setting.
+
 ## 1.20.0 - 2026-12-21
 
 - New tool page: **Other PCs**, to copy settings from your other PCs on the same network without exporting and importing. It lists the PCs on the network that run Tweak Bench with sharing on. **Compare settings** reads a paired PC's settings and lists every one that differs from this PC, with a yes/no tick for each, what it is on both PCs, and **Review & apply** for the ticked ones (the usual review: nothing changes before you confirm). **Save as profile** keeps the ticked settings as a normal profile (History > Profiles) to apply later, export, or hand to another tool.

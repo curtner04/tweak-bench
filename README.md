@@ -116,7 +116,8 @@ Drive wear and temperature need administrator rights. Command line: `"Tweak Benc
 
 **What's using my PC** (under Tools) has two tabs. **Right now** reads every process every 2 seconds (the same counters Task Manager uses,
 no administrator rights) and adds each app's processes up: processor share of the whole CPU, graphics (the busiest engine of the busiest card,
-with which card), private memory and video memory, plus each NVIDIA card's power draw and load from NVML (nvml.dll, part of the NVIDIA driver).
+with which card), private memory, video memory and network use (Windows 11 24H2 and later; Windows' services only when run as
+administrator; traffic inside the PC included), plus each NVIDIA card's power draw and load from NVML (nvml.dll, part of the NVIDIA driver).
 Click a column heading or use Tab and Enter to sort. Click it again to reverse the arrow. The first 25 apps follow this order as readings change.
 **Show every app** removes the limit. In **Timeline**, the list for a selected moment can be sorted separately.
 **End** closes an app's processes after asking; parts of Windows are never offered.

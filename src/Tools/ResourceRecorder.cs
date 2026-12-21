@@ -30,18 +30,24 @@ namespace TweakBench.Tools
         public string Key = "", Name = "", Card = "";
         public double Cpu, Gpu;
         public long MemMb, VramMb;
+        /// <summary>Network use in Mbps, download and upload (0 when not known or recorded before 1.21.0).</summary>
+        public double NetDown, NetUp;
+        public double Net { get { return NetDown + NetUp; } }
         public int Procs;
     }
 
     /// <summary>
     /// One recorded moment (every <see cref="ResourceRecorder.EverySeconds"/> seconds): processor and memory totals, every card, and the apps
-    /// that used the most processor, graphics or memory. Stored one per line, tab-separated (compact and fast to read back).
+    /// that used the most processor, graphics, memory or network. Stored one per line, tab-separated (compact and fast to read back).
     /// </summary>
     public sealed class ResourceRecord
     {
         public DateTime Time;
         public double Cpu;
         public long MemUsedMb, MemTotalMb;
+        /// <summary>What the network adapters carried, in Mbps (NaN = not known).</summary>
+        public double NetDown = double.NaN, NetUp = double.NaN;
+        public bool HasNet { get { return !double.IsNaN(NetDown) && !double.IsNaN(NetUp); } }
         public List<GpuRecord> Gpus = new List<GpuRecord>();
         public List<AppRecord> Apps = new List<AppRecord>();
 
@@ -60,17 +66,22 @@ namespace TweakBench.Tools
         static double D(string s) { double v; return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : double.NaN; }
         static long L(string s) { long v; return long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out v) ? v : 0; }
 
-        /// <summary>r1 TAB unix-ms TAB cpu TAB mem-used-MB TAB mem-total-MB TAB cards (name|W|max W|load;...) TAB app TAB app... (key|name|cpu|gpu|card|MB|VRAM MB|processes).</summary>
+        /// <summary>r1 TAB unix-ms TAB cpu TAB mem-used-MB TAB mem-total-MB TAB cards (name|W|max W|load;...) TAB app TAB app... (key|name|cpu|gpu|card|MB|VRAM MB|processes|down Mbps|up Mbps).
+        /// The adapters' totals are a field of their own, net|down|up: too short to be an app, so versions before 1.21.0 skip it.</summary>
         public string Format()
         {
             var sb = new StringBuilder(512);
             sb.Append(Tag).Append('\t').Append(new DateTimeOffset(Time.Kind == DateTimeKind.Utc ? Time.ToLocalTime() : Time).ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture));
             sb.Append('\t').Append(N(Cpu)).Append('\t').Append(MemUsedMb.ToString(CultureInfo.InvariantCulture)).Append('\t').Append(MemTotalMb.ToString(CultureInfo.InvariantCulture)).Append('\t');
             sb.Append(string.Join(";", Gpus.Select(g => Clean(g.Name) + "|" + N(g.Watts) + "|" + N(g.MaxWatts) + "|" + N(g.Util, "0"))));
+            if (HasNet) sb.Append("\tnet|").Append(N(NetDown)).Append('|').Append(N(NetUp));
             foreach (var a in Apps)
+            {
                 sb.Append('\t').Append(Clean(a.Key)).Append('|').Append(Clean(a.Name)).Append('|').Append(N(a.Cpu)).Append('|').Append(N(a.Gpu, "0"))
                   .Append('|').Append(Clean(a.Card)).Append('|').Append(a.MemMb.ToString(CultureInfo.InvariantCulture)).Append('|').Append(a.VramMb.ToString(CultureInfo.InvariantCulture))
                   .Append('|').Append(a.Procs.ToString(CultureInfo.InvariantCulture));
+                if (a.Net >= 0.05) sb.Append('|').Append(N(a.NetDown, "0.##")).Append('|').Append(N(a.NetUp, "0.##"));
+            }
             return sb.ToString();
         }
 
@@ -93,8 +104,11 @@ namespace TweakBench.Tools
             for (int i = 6; i < f.Length; i++)
             {
                 var p = f[i].Split('|');
+                if (p.Length == 3 && p[0] == "net") { r.NetDown = D(p[1]); r.NetUp = D(p[2]); continue; }
                 if (p.Length < 8) continue;
-                r.Apps.Add(new AppRecord { Key = p[0], Name = p[1], Cpu = Z(D(p[2])), Gpu = Z(D(p[3])), Card = p[4], MemMb = L(p[5]), VramMb = L(p[6]), Procs = (int)L(p[7]) });
+                var a = new AppRecord { Key = p[0], Name = p[1], Cpu = Z(D(p[2])), Gpu = Z(D(p[3])), Card = p[4], MemMb = L(p[5]), VramMb = L(p[6]), Procs = (int)L(p[7]) };
+                if (p.Length >= 10) { a.NetDown = Z(D(p[8])); a.NetUp = Z(D(p[9])); }
+                r.Apps.Add(a);
             }
             return r;
         }
@@ -102,12 +116,12 @@ namespace TweakBench.Tools
         static double Z(double v) { return double.IsNaN(v) ? 0 : v; }
 
         /// <summary>
-        /// What is worth keeping of a reading: the busiest apps by processor (8), graphics (5) and video memory (3), and the largest by memory (8),
+        /// What is worth keeping of a reading: the busiest apps by processor (8), graphics (5), video memory (3) and network (5), and the largest by memory (8),
         /// so any of them can be looked up later. Everything else is in the totals.
         /// </summary>
         public static ResourceRecord FromSample(ResourceSample s)
         {
-            var r = new ResourceRecord { Time = s.Time, Cpu = Math.Round(s.Cpu, 1), MemUsedMb = s.MemUsedMb, MemTotalMb = s.MemTotalMb };
+            var r = new ResourceRecord { Time = s.Time, Cpu = Math.Round(s.Cpu, 1), MemUsedMb = s.MemUsedMb, MemTotalMb = s.MemTotalMb, NetDown = R(s.NetDown), NetUp = R(s.NetUp) };
             foreach (var g in s.Gpus)
                 r.Gpus.Add(new GpuRecord { Name = g.Name, Watts = R(g.Watts), MaxWatts = R(double.IsNaN(g.MaxWatts) ? g.Watts : g.MaxWatts), Util = double.IsNaN(g.Util) ? double.NaN : Math.Round(g.Util) });
             var keep = new List<AppUse>();
@@ -115,9 +129,11 @@ namespace TweakBench.Tools
             add(s.Apps.Where(a => a.Cpu >= 0.3).OrderByDescending(a => a.Cpu).Take(8));
             add(s.Apps.Where(a => a.Gpu >= 1).OrderByDescending(a => a.Gpu).Take(5));
             add(s.Apps.Where(a => a.GpuMemory >= 256L << 20).OrderByDescending(a => a.GpuMemory).Take(3));
+            add(s.Apps.Where(a => a.Net >= 0.5).OrderByDescending(a => a.Net).Take(5));   // NaN (not known) is never >= 0.5
             add(s.Apps.OrderByDescending(a => a.Memory).Take(8));
             foreach (var a in keep.OrderByDescending(a => a.Cpu).ThenByDescending(a => a.Memory))
-                r.Apps.Add(new AppRecord { Key = a.Key, Name = a.Name, Cpu = Math.Round(a.Cpu, 1), Gpu = Math.Round(a.Gpu), Card = a.GpuCard ?? "", MemMb = a.Memory >> 20, VramMb = a.GpuMemory >> 20, Procs = a.Processes });
+                r.Apps.Add(new AppRecord { Key = a.Key, Name = a.Name, Cpu = Math.Round(a.Cpu, 1), Gpu = Math.Round(a.Gpu), Card = a.GpuCard ?? "", MemMb = a.Memory >> 20, VramMb = a.GpuMemory >> 20, Procs = a.Processes,
+                    NetDown = double.IsNaN(a.Net) ? 0 : Math.Round(a.NetDown, 2), NetUp = double.IsNaN(a.Net) ? 0 : Math.Round(a.NetUp, 2) });
             return r;
         }
 
@@ -568,7 +584,9 @@ namespace TweakBench.Tools
         public double Cpu, Gpu;
         /// <summary>Average memory and video memory (MB).</summary>
         public double MemMb, VramMb;
-        public double PeakCpu, PeakGpu;
+        /// <summary>Average network use, download plus upload (Mbps).</summary>
+        public double Net;
+        public double PeakCpu, PeakGpu, PeakNet;
         public long PeakMemMb;
         public int MaxProcs;
     }
@@ -580,6 +598,9 @@ namespace TweakBench.Tools
         public int Count;
         public bool HasData { get { return Count > 0; } }
         public double Cpu, MemUsedMb, MemTotalMb;
+        /// <summary>The adapters' average download and upload in Mbps (NaN when not recorded).</summary>
+        public double NetDown = double.NaN, NetUp = double.NaN;
+        public bool HasNet { get { return !double.IsNaN(NetDown); } }
         /// <summary>Per card (by name): average draw, highest draw, average load.</summary>
         public Dictionary<string, double> Watts = new Dictionary<string, double>(), PeakWatts = new Dictionary<string, double>(), Util = new Dictionary<string, double>();
         public Dictionary<string, AppSpan> Apps = new Dictionary<string, AppSpan>(StringComparer.OrdinalIgnoreCase);
@@ -616,12 +637,12 @@ namespace TweakBench.Tools
                 {
                     AppSpan s;
                     if (!d.TryGetValue(a.Key, out s)) d[a.Key] = s = new AppSpan { Key = a.Key, Name = a.Name };
-                    s.Cpu += a.Cpu; s.Gpu += a.Gpu; s.MemMb += a.MemMb; s.VramMb += a.VramMb;
+                    s.Cpu += a.Cpu; s.Gpu += a.Gpu; s.MemMb += a.MemMb; s.VramMb += a.VramMb; s.Net += a.Net; s.PeakNet = Math.Max(s.PeakNet, a.Net);
                     if (a.Gpu > s.PeakGpu && a.Card.Length > 0) s.Card = a.Card;
                     s.PeakCpu = Math.Max(s.PeakCpu, a.Cpu); s.PeakGpu = Math.Max(s.PeakGpu, a.Gpu); s.PeakMemMb = Math.Max(s.PeakMemMb, a.MemMb);
                     s.MaxProcs = Math.Max(s.MaxProcs, a.Procs);
                 }
-            foreach (var s in d.Values) { s.Cpu /= records.Count; s.Gpu /= records.Count; s.MemMb /= records.Count; s.VramMb /= records.Count; }
+            foreach (var s in d.Values) { s.Cpu /= records.Count; s.Gpu /= records.Count; s.MemMb /= records.Count; s.VramMb /= records.Count; s.Net /= records.Count; }
             return d;
         }
 
@@ -648,6 +669,8 @@ namespace TweakBench.Tools
                     b.Cpu = g.Average(r => r.Cpu);
                     b.MemUsedMb = g.Average(r => (double)r.MemUsedMb);
                     b.MemTotalMb = g.Max(r => r.MemTotalMb);
+                    var net = g.Where(r => r.HasNet).ToList();
+                    if (net.Count > 0) { b.NetDown = net.Average(r => r.NetDown); b.NetUp = net.Average(r => r.NetUp); }
                     foreach (string card in Cards(g))
                     {
                         var w = g.SelectMany(r => r.Gpus.Where(x => x.Name == card)).ToList();
@@ -668,14 +691,14 @@ namespace TweakBench.Tools
 
         /// <summary>
         /// Up to <paramref name="n"/> apps that matter most over the records, for the chart colours: each app's best share of processor,
-        /// graphics or memory against the busiest app on that measure.
+        /// graphics, memory or network against the busiest app on that measure (network from 10 Mbps, so small talk never earns a colour).
         /// </summary>
         public static List<string> TopApps(IList<ResourceRecord> records, int n)
         {
             var spans = Combine(records).Values.ToList();
             if (spans.Count == 0) return new List<string>();
-            double cpu = Math.Max(0.01, spans.Max(s => s.Cpu)), gpu = Math.Max(0.01, spans.Max(s => s.Gpu)), mem = Math.Max(1, spans.Max(s => s.MemMb));
-            return spans.OrderByDescending(s => Math.Max(s.Cpu / cpu, Math.Max(s.Gpu / gpu, 0.8 * s.MemMb / mem))).Take(n).Select(s => s.Key).ToList();
+            double cpu = Math.Max(0.01, spans.Max(s => s.Cpu)), gpu = Math.Max(0.01, spans.Max(s => s.Gpu)), mem = Math.Max(1, spans.Max(s => s.MemMb)), net = Math.Max(10, spans.Max(s => s.Net));
+            return spans.OrderByDescending(s => Math.Max(s.Cpu / cpu, Math.Max(s.Gpu / gpu, Math.Max(0.8 * s.MemMb / mem, 0.8 * s.Net / net)))).Take(n).Select(s => s.Key).ToList();
         }
 
         /// <summary>
@@ -716,11 +739,15 @@ namespace TweakBench.Tools
         public static string Pct(double v) { return (v >= 10 || v == 0 ? Math.Round(v).ToString("0", CultureInfo.CurrentCulture) : v.ToString("0.0", CultureInfo.CurrentCulture)) + "%"; }
         public static string Gb(double mb) { return mb >= 10240 ? (mb / 1024).ToString("0", CultureInfo.CurrentCulture) + " GB" : mb >= 1024 ? (mb / 1024).ToString("0.0", CultureInfo.CurrentCulture) + " GB" : Math.Round(mb).ToString("0", CultureInfo.CurrentCulture) + " MB"; }
 
-        /// <summary>The apps worth naming at one moment: busy on processor or graphics, or very large. Most first.</summary>
+        public static string Mbps(double v) { return double.IsNaN(v) ? "?" : v.ToString(v < 10 ? "0.0" : "N0", CultureInfo.CurrentCulture) + " Mbps"; }
+        /// <summary>"network 412 Mbps down, 3.1 Mbps up".</summary>
+        public static string NetText(double down, double up) { return "network " + Mbps(down) + " down, " + Mbps(up) + " up"; }
+
+        /// <summary>The apps worth naming at one moment: busy on processor, graphics or the network, or very large. Most first.</summary>
         public static List<AppRecord> Notable(ResourceRecord r, int max = 6)
         {
-            return r.Apps.Where(a => a.Cpu >= 1 || a.Gpu >= 5 || a.MemMb >= 4096)
-                .OrderByDescending(a => Math.Max(a.Cpu * 2, Math.Max(a.Gpu, a.MemMb / 1024.0))).Take(max).ToList();
+            return r.Apps.Where(a => a.Cpu >= 1 || a.Gpu >= 5 || a.MemMb >= 4096 || a.Net >= 20)
+                .OrderByDescending(a => Math.Max(a.Cpu * 2, Math.Max(a.Gpu, Math.Max(a.MemMb / 1024.0, Math.Min(100, a.Net / 5))))).Take(max).ToList();
         }
 
         /// <summary>"Chrome: processor 48%, memory 68 GB, 221 processes".</summary>
@@ -731,6 +758,7 @@ namespace TweakBench.Tools
             if (a.Gpu >= 1) parts.Add("graphics " + Pct(a.Gpu) + (a.Card.Length > 0 ? " on " + a.Card : ""));
             if (a.MemMb > 0) parts.Add("memory " + Gb(a.MemMb));
             if (a.VramMb >= 512) parts.Add("video memory " + Gb(a.VramMb));
+            if (a.Net >= 1) parts.Add(NetText(a.NetDown, a.NetUp));
             if (a.Procs > 1) parts.Add(a.Procs.ToString("N0", CultureInfo.CurrentCulture) + " processes");
             return a.Name + ": " + string.Join(", ", parts);
         }
@@ -741,7 +769,7 @@ namespace TweakBench.Tools
             var lines = new List<string>
             {
                 When(r.Time, "ddd d MMM"),
-                "Processor " + Pct(r.Cpu) + " · memory " + Gb(r.MemUsedMb) + " of " + Gb(r.MemTotalMb),
+                "Processor " + Pct(r.Cpu) + " · memory " + Gb(r.MemUsedMb) + " of " + Gb(r.MemTotalMb) + (r.HasNet ? " · " + NetText(r.NetDown, r.NetUp) : ""),
             };
             foreach (var g in r.Gpus)
                 lines.Add(g.Short + ": " + (double.IsNaN(g.Watts) ? "" : W(g.Watts) + (g.MaxWatts > g.Watts + 5 ? " (up to " + W(g.MaxWatts) + ")" : "") + ", ") + "load " + (double.IsNaN(g.Util) ? "?" : Pct(g.Util)));
@@ -771,6 +799,7 @@ namespace TweakBench.Tools
                 var parts = new List<string> { "processor " + Pct(s.Cpu) + ", up to " + Pct(s.PeakCpu) };
                 if (s.PeakGpu >= 1) parts.Add("graphics " + Pct(s.Gpu) + ", up to " + Pct(s.PeakGpu) + (s.Card.Length > 0 ? " on " + s.Card : ""));
                 parts.Add("memory up to " + Gb(s.PeakMemMb));
+                if (s.PeakNet >= 1) parts.Add("network " + Mbps(s.Net) + ", up to " + Mbps(s.PeakNet));
                 sb.AppendLine("   " + s.Name + ": " + string.Join("; ", parts));
             }
             return sb.ToString();
@@ -805,13 +834,14 @@ namespace TweakBench.Tools
                 double browserCpu = storm ? 38 + 14 * n : 1.5 + n, browserMem = storm ? 30000 + 38000 * (h - 0.18) / 0.12 : 9000;
                 var apps = new List<AppRecord>
                 {
-                    new AppRecord { Key = "chrome", Name = "Chrome", Cpu = browserCpu, MemMb = (long)browserMem, Procs = storm ? 221 : 34 },
-                    new AppRecord { Key = "claude", Name = "Claude", Cpu = 2 + 2 * n, MemMb = 2400, Procs = 18, Gpu = 2, Card = "Radeon Graphics" },
+                    new AppRecord { Key = "chrome", Name = "Chrome", Cpu = browserCpu, MemMb = (long)browserMem, Procs = storm ? 221 : 34, NetDown = storm ? 180 + 90 * n : 3 + 4 * n, NetUp = storm ? 12 : 0.6 },
+                    new AppRecord { Key = "claude", Name = "Claude", Cpu = 2 + 2 * n, MemMb = 2400, Procs = 18, NetDown = 1.4 * n, NetUp = 0.8 * n, Gpu = 2, Card = "Radeon Graphics" },
                     new AppRecord { Key = "svchost", Name = "Windows services", Cpu = 1.2 + n, MemMb = 3100, Procs = 96 },
                     new AppRecord { Key = "dwm", Name = "Desktop Window Manager", Cpu = 0.6, Gpu = 6, Card = "RTX 5090", MemMb = 420, Procs = 1 },
                 };
                 if (game) apps.Add(new AppRecord { Key = "unrealeditor", Name = "Unreal Editor", Cpu = 9 + 3 * n, Gpu = 96 + 3 * n, Card = "RTX 3070", MemMb = 14000, VramMb = 6900, Procs = 1 });
                 if (render) apps.Add(new AppRecord { Key = "python", Name = "Python", Cpu = 3 + n, Gpu = 92 + 6 * n, Card = "RTX 5090", MemMb = 21000, VramMb = 28000, Procs = 3 });
+                r.NetDown = apps.Sum(a => a.NetDown) + 1.5; r.NetUp = apps.Sum(a => a.NetUp) + 0.4;
                 r.Apps = apps.OrderByDescending(a => a.Cpu).ToList();
                 r.Cpu = Math.Min(100, apps.Sum(a => a.Cpu) + 6 + 2 * n);
                 r.MemUsedMb = (long)(apps.Sum(a => a.MemMb) + 18000);

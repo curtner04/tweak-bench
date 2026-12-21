@@ -43,7 +43,7 @@ public static class ResourceUi
     static Button[] Headers(DependencyObject scope)
     {
         var buttons = Find<Button>(scope).Where(b => AutomationProperties.GetName(b).StartsWith("Sort by ")).OrderBy(Grid.GetColumn).ToArray();
-        Check(buttons.Length == 5 && buttons.All(b => b.IsTabStop && b.Focusable && b.IsEnabled), "five accessible headers");
+        Check(buttons.Length == 6 && buttons.All(b => b.IsTabStop && b.Focusable && b.IsEnabled), "six accessible headers");
         return buttons;
     }
 
@@ -109,14 +109,14 @@ public static class ResourceUi
 
             // Use mixed case, decimal percentages, and memory spanning MB and GB.
             var sample = new ResourceSample { HasCpu = true, Time = DateTime.Now };
-            sample.Apps.Add(new AppUse { Name = "Bravo", Key = "b", Cpu = 10.4, Gpu = 0, Memory = 4096L << 20, GpuMemory = 2500L << 20 });
-            sample.Apps.Add(new AppUse { Name = "zulu", Key = "z", Cpu = 2.1, Gpu = 10, Memory = 16000L << 20, GpuMemory = 1L << 20 });
-            sample.Apps.Add(new AppUse { Name = "alpha", Key = "a", Cpu = 2.2, Gpu = 40, Memory = 900L << 20, GpuMemory = 2L << 20 });
-            sample.Apps.Add(new AppUse { Name = "Delta", Key = "d", Cpu = 40.9, Gpu = 2, Memory = 512L << 20, GpuMemory = 12L << 20 });
+            sample.Apps.Add(new AppUse { Name = "Bravo", Key = "b", Cpu = 10.4, Gpu = 0, Memory = 4096L << 20, GpuMemory = 2500L << 20, NetDown = 2, NetUp = 0.5 });
+            sample.Apps.Add(new AppUse { Name = "zulu", Key = "z", Cpu = 2.1, Gpu = 10, Memory = 16000L << 20, GpuMemory = 1L << 20, NetDown = 90, NetUp = 4 });
+            sample.Apps.Add(new AppUse { Name = "alpha", Key = "a", Cpu = 2.2, Gpu = 40, Memory = 900L << 20, GpuMemory = 2L << 20, NetDown = 0.1, NetUp = 7 });
+            sample.Apps.Add(new AppUse { Name = "Delta", Key = "d", Cpu = 40.9, Gpu = 2, Memory = 512L << 20, GpuMemory = 12L << 20, NetDown = 0, NetUp = 0 });
             typeof(ResourcesPage).GetField("sample", Private).SetValue(page, sample);
             Action refresh = () => typeof(ResourcesPage).GetMethod("RenderNow", Private).Invoke(page, null);
             refresh();
-            string[] orders = { "alpha,Bravo,Delta,zulu", "Delta,Bravo,alpha,zulu", "alpha,zulu,Delta,Bravo", "zulu,Bravo,alpha,Delta", "Bravo,Delta,alpha,zulu" };
+            string[] orders = { "alpha,Bravo,Delta,zulu", "Delta,Bravo,alpha,zulu", "alpha,zulu,Delta,Bravo", "zulu,Bravo,alpha,Delta", "Bravo,Delta,alpha,zulu", "zulu,alpha,Bravo,Delta" };
             for (int i = 0; i < headers.Length; i++)
             {
                 Click(headers[i]);
@@ -128,6 +128,7 @@ public static class ResourceUi
                 Check(headers[i].Content.ToString().Contains(i == 0 ? Down : Up), "reversed column " + i);
                 Check(box.SelectionBoxItem.ToString().Contains(i == 0 ? Down : Up), "reversed dropdown direction " + i);
             }
+            Click(headers[4]); Click(headers[4]);
             sample.Apps[0].GpuMemory = 0;
             refresh();
             Order(rows, "Bravo,zulu,alpha,Delta");
@@ -161,7 +162,7 @@ public static class ResourceUi
             pick();
             Order(detail, "Delta,alpha,Bravo,zulu");
             Check(!host.Window.IsVisible, "no window shown");
-            return "Resource UI passed: five headers in both directions, dropdown, Enter, refresh, pause, details, 25/all, Timeline and 1280/980 layouts.";
+            return "Resource UI passed: six headers in both directions, dropdown, Enter, refresh, pause, details, 25/all, Timeline and 1280/980 layouts.";
         }
         finally { host.ForceClose(); }
     }

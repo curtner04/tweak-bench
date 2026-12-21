@@ -112,6 +112,16 @@ namespace TweakBench.Tests
             var first = ResourceNames.Group(null, cur, 4, null, null, null, null);
             t.Check(first.All(a => a.Cpu == 0), "the first read has no shares");
 
+            // Network: bytes between the reads, new processes from their start, unknown stays unknown.
+            prev.Procs[0].NetIn = 1000000; prev.Procs[0].NetOut = 0;
+            cur.Procs[0].NetIn = 26000000; cur.Procs[0].NetOut = 2500000;      // 25 MB in 2 s = 100 Mbps; 10 Mbps up
+            cur.Procs[2].NetIn = 250000; cur.Procs[2].NetOut = 0;              // started since the last read: 1 Mbps
+            cur.Procs[3].NetIn = 9000000; cur.Procs[3].NetOut = 9000000;       // could not be read before: not known yet
+            var netApps = ResourceNames.Group(prev, cur, 4, null, null, null, null).ToDictionary(a => a.Key);
+            t.Check(Math.Abs(netApps["vortex"].NetDown - 101) < 0.001 && Math.Abs(netApps["vortex"].NetUp - 10) < 0.001, "network use of an app's processes added up (" + netApps["vortex"].NetDown + ")");
+            t.Check(double.IsNaN(netApps["teams"].Net) && double.IsNaN(netApps["unrealeditor"].Net), "network use that is not known is not shown as 0");
+            t.Equal(0.0, NetCounters.Mbps(500, 100, 1), "a count that went back is 0");
+
             // A reused pid (different start time) is not compared with the old process.
             var reused = new ProcSnapshot { Time = now, Clock = 12 * f, Procs = { P(100, 1, "Vortex.exe", 50000000, 1, 5000) } };
             t.Equal(0.0, ResourceNames.Group(prev, reused, 4, null, null, null, null).Single().Cpu, "a reused pid starts from nothing");
@@ -149,16 +159,28 @@ namespace TweakBench.Tests
             t.Check(ResourceRecord.Parse("garbage") == null && ResourceRecord.Parse("r1\t12") == null && ResourceRecord.Parse("r2\t1\t2\t3\t4\t") == null, "other lines refused");
             t.Check(ResourceRecord.Parse("r1\t" + new DateTimeOffset(time).ToUnixTimeMilliseconds() + "\t5\t1\t2\t") != null, "a moment with no cards and no apps");
 
+            // Network: optional fields, so older recordings read back and older versions skip them.
+            t.Check(!back.HasNet && back.Apps[0].Net == 0, "a recording without network numbers");
+            r.NetDown = 412.3; r.NetUp = 8.1; r.Apps[1].NetDown = 400.25; r.Apps[1].NetUp = 0.5;
+            var net = ResourceRecord.Parse(r.Format());
+            t.Check(net.NetDown == 412.3 && net.NetUp == 8.1 && net.Apps.Count == 2, "adapter totals read back, and are not taken for an app");
+            t.Check(net.Apps[1].NetDown == 400.25 && net.Apps[1].NetUp == 0.5 && net.Apps[0].Net == 0, "an app's network use read back");
+            t.Check(ResourceTimeline.AppLine(net.Apps[1]).Contains("network 400 Mbps down, 0.5 Mbps up"), "network use in words");
+            t.Check(ResourceTimeline.Describe(net)[1].Contains("network 412 Mbps down"), "the total in words");
+            t.Check(ResourceTimeline.Combine(new[] { net, back })["vortex"].PeakNet == 400.75, "highest network use over a stretch");
+
             // What is kept of a reading.
             var s = new ResourceSample { Time = time, HasCpu = true, Cpu = 50, MemUsedMb = 1, MemTotalMb = 2 };
             for (int i = 0; i < 30; i++) s.Apps.Add(new AppUse { Key = "app" + i, Name = "App " + i, Cpu = i * 0.1, Memory = (30 - i) * (1L << 20) });
             s.Apps.Add(new AppUse { Key = "gpuapp", Name = "GPU app", Gpu = 90, GpuCard = "RTX 5090", GpuMemory = 20L << 30 });
+            s.Apps.Add(new AppUse { Key = "netapp", Name = "Net app", NetDown = 90, NetUp = 2 });
             var kept = ResourceRecord.FromSample(s);
             var keys = kept.Apps.Select(a => a.Key).ToList();
             t.Check(keys.Contains("app29") && keys.Contains("app22"), "busiest by processor kept");
             t.Check(!keys.Contains("app21") || keys.Count(k => k.StartsWith("app")) <= 16, "not everything");
             t.Check(keys.Contains("app0") && keys.Contains("app7"), "largest by memory kept");
             t.Check(keys.Contains("gpuapp") && kept.Apps.First(a => a.Key == "gpuapp").VramMb == 20480, "busiest by graphics kept, with video memory");
+            t.Check(keys.Contains("netapp") && kept.Apps.First(a => a.Key == "netapp").NetDown == 90 && !kept.HasNet, "busiest by network kept");
             t.Check(keys.Count <= 24 && keys.Count == keys.Distinct().Count(), "each app once");
         }
 
@@ -303,8 +325,47 @@ namespace TweakBench.Tests
                 t.Check(me != null && me.Cpu > 0, "this test used some processor");
                 t.Check(ResourceRecord.Parse(ResourceRecord.FromSample(second).Format()) != null, "a live reading makes a valid record");
             }
+            // Network counters, where Windows has them: 4 MB sent to ourselves over loopback shows up in both directions.
+            if (NetCounters.Supported)
+            {
+                Func<ProcInfo> read = () => { var sn = ProcReader.Read(); NetCounters.Fill(sn); return sn.Procs.First(p => p.Pid == self); };
+                var before = read();
+                Loopback(4 << 20);
+                var after = read();
+                t.Check(after.NetIn - before.NetIn >= 4 << 20 && after.NetOut - before.NetOut >= 4 << 20, "this test's own traffic is counted");
+            }
+            double down, up;
+            var totals = new AdapterTotals();
+            totals.Read(out down, out up);
+            t.Check(double.IsNaN(down) && double.IsNaN(up), "no adapter totals on the first read");
+            System.Threading.Thread.Sleep(50);
+            totals.Read(out down, out up);
+            t.Check(double.IsNaN(down) || down >= 0, "adapter totals on the second");
             GpuAdapters.Read();   // must not throw on any PC
             Nvml.Read();
+        }
+
+        static void Loopback(int bytes)
+        {
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                using (var client = new System.Net.Sockets.TcpClient())
+                {
+                    client.Connect((System.Net.IPEndPoint)listener.LocalEndpoint);
+                    using (var server = listener.AcceptTcpClient())
+                    {
+                        var buffer = new byte[65536];
+                        for (int sent = 0; sent < bytes; sent += buffer.Length)
+                        {
+                            client.GetStream().Write(buffer, 0, buffer.Length);
+                            for (int got = 0; got < buffer.Length;) got += server.GetStream().Read(buffer, got, buffer.Length - got);
+                        }
+                    }
+                }
+            }
+            finally { listener.Stop(); }
         }
 
         /// <summary>End: only the listed process, and not a pid that now belongs to another one. Uses a process this test starts.</summary>
