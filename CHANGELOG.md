@@ -1,5 +1,13 @@
 # Tweak Bench changelog
 
+## 1.20.0 - 2026-12-21
+
+- New tool page: **Other PCs**, to copy settings from your other PCs on the same network without exporting and importing. It lists the PCs on the network that run Tweak Bench with sharing on. **Compare settings** reads a paired PC's settings and lists every one that differs from this PC, with a yes/no tick for each, what it is on both PCs, and **Review & apply** for the ticked ones (the usual review: nothing changes before you confirm). **Save as profile** keeps the ticked settings as a normal profile (History > Profiles) to apply later, export, or hand to another tool.
+- Ticks start sensibly: settings that were changed with Tweak Bench on the other PC start ticked; ones that are only Windows' own setting there do not. Settings that depend on the PC itself (power plans, hibernate, sleep when plugged in, USB power saving, GPU scheduling, power throttling, the print spooler) are marked **Depends on the PC** and never ticked for you, and GPU power limits are shown but never copied.
+- **Pairing**: PCs see each other's settings only after pairing once. **Pair a new PC** shows a 6-digit code (one try, 5 minutes); type it on the other PC. The code is checked without ever crossing the network (SPAKE2), each pair gets its own key (kept with Windows' per-user protection, never carried by Export / import), and every answer is encrypted. A PC only ever reads: another PC can never change this one. **Unpair** forgets the pairing on both PCs.
+- **Let my paired PCs see this PC's settings** runs a small background service (`Tweak Bench.exe --share-agent`, no window, normal rights, starts at sign-in) on port 47630, answering only the local network. Turning it on as administrator adds a Windows Firewall rule limited to Tweak Bench, the local subnet and private networks; the page says when the rule is missing or the network is set to Public. **Connect by address** pairs with a PC the search cannot see (some mesh routers block it). Export / import configuration still works as before.
+- **Update now** and **Export / import configuration** also wait for sharing to stop, as they do for the drop monitor and the resource recorder.
+
 ## 1.19.1 - 2026-12-18
 
 - **Review and apply** asks before continuing if Windows reports a restore point warning. Review the outcome of each change. Failed entries cannot be undone through History.

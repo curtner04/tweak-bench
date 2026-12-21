@@ -138,6 +138,8 @@ namespace TweakBench.Core
         public bool ResourceRecorder;
         /// <summary>How many days of resource recordings to keep (7 to 365).</summary>
         public int ResourceKeepDays = 30;
+        /// <summary>Let paired PCs on the local network read this PC's settings ("Tweak Bench.exe --share-agent", started at sign-in).</summary>
+        public bool Sharing;
 
         public static AppSettings NewProfile() { return new AppSettings { AskForAdmin = false }; }
 

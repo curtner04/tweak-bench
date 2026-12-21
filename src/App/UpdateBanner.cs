@@ -157,8 +157,8 @@ namespace TweakBench.App
             ctx.Window.IsEnabled = false;
             Task.Run(() =>
             {
-                if (!NetMonitorControl.Quit(5000) || !ResourceRecorderControl.Quit(5000))
-                    ctx.OnUi(() => RestoreAfterFailure(setup, "A background monitor is still running. Try again later."));
+                if (!NetMonitorControl.Quit(5000) || !ResourceRecorderControl.Quit(5000) || !ShareAgentControl.Quit(5000))
+                    ctx.OnUi(() => RestoreAfterFailure(setup, "A background monitor or sharing is still running. Try again later."));
                 else ctx.OnUi(() => Finish(target, setup));
             });
         }
@@ -169,6 +169,7 @@ namespace TweakBench.App
             SelfUpdate.TryDelete(setup);
             NetworkHealthPage.EnsureOnStart(ctx);
             ResourcesPage.EnsureOnStart(ctx);
+            SharePage.EnsureOnStart(ctx);
             Failed(message);
         }
 

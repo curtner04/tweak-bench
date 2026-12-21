@@ -47,7 +47,7 @@ namespace TweakBench.App
                 Ui.Heading("What stays on this PC"),
                 Ui.Para("Settings, profiles and tweak history stay in your local Tweak Bench folder. Optional recording and network monitoring can keep app names and activity in local logs, even with the window closed. Turn them off on their respective pages. Review exported files before sharing.", "Text"),
                 Ui.Heading("When Tweak Bench connects"),
-                Ui.Para("Installed copies check GitHub for updates at startup unless you switch that off in Settings. App installation and updates contact package sources. Network tests and the optional drop monitor contact external services. Stress tests can use hundreds of MB.", "Text"),
+                Ui.Para("Installed copies check GitHub for updates at startup unless you switch that off in Settings. App installation and updates contact package sources. Network tests and the optional drop monitor contact external services. Stress tests can use hundreds of MB. Optional sharing in Other PCs answers paired PCs on your local network.", "Text"),
                 Ui.Heading("Report a problem"),
                 Ui.Para("GitHub issues are public. Describe the steps, what you expected and what happened. Leave out names, file paths, screenshots with private information and raw logs. The summary below is optional.", "Text"),
                 Selectable(summary), Selectable(SupportSummary.Issues),

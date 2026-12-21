@@ -94,6 +94,7 @@ namespace TweakBench.App
             Pages.Add(new NetworkHealthPage(Ctx));
             Pages.Add(new ResourcesPage(Ctx));
             Pages.Add(new GpuPowerPage(Ctx));
+            Pages.Add(new SharePage(Ctx, Model, OpenReview));
             Pages.Add(new HistoryPage(Ctx, Model, OpenReview));
             searchPage = new SearchPage(Ctx, Model);
 
@@ -371,7 +372,7 @@ namespace TweakBench.App
             nav.Children.Add(NavCaption("TWEAKS"));
             foreach (Category c in Catalog.Categories) AddNav(nav, c.Id);
             nav.Children.Add(NavCaption("TOOLS"));
-            foreach (string id in new[] { "storage", "apps", "install", "features", "repair", "events", "diagnostics", "network-health", "resources", "gpu-power" }) AddNav(nav, id);
+            foreach (string id in new[] { "storage", "apps", "install", "features", "repair", "events", "diagnostics", "network-health", "resources", "gpu-power", "share" }) AddNav(nav, id);
             var gap = new Border { Height = 8 };
             nav.Children.Add(gap);
             AddNav(nav, "history");
@@ -544,6 +545,7 @@ namespace TweakBench.App
             NotificationPanel.EnsureOnStart(Ctx);
             NetworkHealthPage.EnsureOnStart(Ctx);
             ResourcesPage.EnsureOnStart(Ctx);
+            SharePage.EnsureOnStart(Ctx);
             if (!SkipAutoRefresh) updateBanner.Start();
         }
 
@@ -825,9 +827,9 @@ namespace TweakBench.App
         void Transfer()
         {
             if (leaving || RefuseWhileBusy("Export / import")) return;
-            if (!demo && (NetMonitorControl.IsRunning() || ResourceRecorderControl.IsRunning()))
+            if (!demo && (NetMonitorControl.IsRunning() || ResourceRecorderControl.IsRunning() || ShareAgentControl.IsRunning()))
             {
-                Ui.Info(Window, "Your recordings are still running. Export / import needs all Tweak Bench processes to close.\n\nWhen ready, turn off the drop monitor in Network health and the recorder in What's using my PC, then try again. Turn them back on after transfer where needed.");
+                Ui.Info(Window, "Recording or sharing is still running. Export / import needs all Tweak Bench processes to close.\n\nWhen ready, turn off the drop monitor in Network health, the recorder in What's using my PC and sharing in Other PCs, then try again. Turn them back on after transfer where needed.");
                 return;
             }
             if (!Ui.Confirm(Window, "Export / import configuration opens in its own window, and Tweak Bench closes while it runs.\n\nYour settings, history and profiles are saved first. Continue?")) return;

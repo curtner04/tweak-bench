@@ -20,6 +20,28 @@ namespace TweakBench.Core
             Update(engine, profiles, null);
         }
 
+        /// <summary>Ids of the tweaks this PC's own history turned on, off or undid (oldest first). Never throws.</summary>
+        public static List<string> Touched(Engine engine)
+        {
+            var touched = new List<string>();
+            try
+            {
+                if (engine == null || engine.History == null) return touched;
+                foreach (HistoryBatch b in engine.History.Batches.ToList())
+                {
+                    if (!engine.IsThisPc(b)) continue;
+                    foreach (HistoryEntry e in b.Entries.ToList())
+                    {
+                        if (!e.Ok || string.IsNullOrEmpty(e.TweakId)) continue;
+                        if (e.Action != "on" && e.Action != "off" && e.Action != "undo") continue;
+                        if (!touched.Contains(e.TweakId)) touched.Add(e.TweakId);
+                    }
+                }
+            }
+            catch (Exception) { }
+            return touched;
+        }
+
         /// <summary>Same as <see cref="Update(Engine, ProfileStore)"/> with a custom tweak lookup (tests). Never throws.</summary>
         public static void Update(Engine engine, ProfileStore profiles, Func<string, Tweak> find)
         {
@@ -28,20 +50,7 @@ namespace TweakBench.Core
                 if (engine == null || profiles == null) return;
                 find = find ?? Catalog.Find;
 
-                var touched = new List<string>();
-                if (engine.History != null)
-                {
-                    foreach (HistoryBatch b in engine.History.Batches.ToList())
-                    {
-                        if (!engine.IsThisPc(b)) continue;
-                        foreach (HistoryEntry e in b.Entries.ToList())
-                        {
-                            if (!e.Ok || string.IsNullOrEmpty(e.TweakId)) continue;
-                            if (e.Action != "on" && e.Action != "off" && e.Action != "undo") continue;
-                            if (!touched.Contains(e.TweakId)) touched.Add(e.TweakId);
-                        }
-                    }
-                }
+                List<string> touched = Touched(engine);
 
                 // A profile restored from another PC keeps its entries until this PC's own history takes them over.
                 Profile existing = null;
