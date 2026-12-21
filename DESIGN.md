@@ -391,6 +391,55 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
   `schtasks /query /xml` to show what runs. It is hardware-specific (card UUIDs), so Export / import carries only the setting.
 - AMD/Intel adapters (WMI `Win32_VideoController`) are listed as not supported.
 
+## Other PCs (src\Tools\Sharing.cs, src\Tools\ShareSettings.cs, src\App\Pages\SharePage.cs)
+
+Copy settings from another PC on the same network: the asking PC reads, compares and applies through the normal Review & apply. Nothing
+on the network can change a PC.
+
+- **Files**: `%LOCALAPPDATA%\Tweak Bench\sharing` (a sibling of `data`, so Export / import never carries it): `identity.json` (random
+  32-hex id plus the MachineGuid it was made on; a copied folder makes a new id), `peers.json` (paired PCs; each pair's 32-byte key is
+  DPAPI CurrentUser-protected), `pairing.json` (the code shown, its expiry and the last result), `status.json` (the agent), `sharing.log`.
+  Read-modify-write goes through `sharing.lock` (a FileShare.None lock file, so an elevated app and the normal-rights agent agree).
+- **Agent** (`ShareAgent`, `--share-agent`, `ShareAgentControl` like the resource recorder: mutex `Local\TweakBench.Sharing` plus the
+  data-folder suffix, quit event, HKCU Run value `Tweak Bench Sharing`, started through `NormalRights.Start`, setting
+  `AppSettings.Sharing`). Listens on UDP and TCP 47630 (all addresses; answers only private, link-local, CGNAT and loopback senders).
+  Retries the port every minute. Builds the snapshot (`ShareSnapshots.Build`: every catalog tweak's state, `ByTweakBench` = touched by
+  this PC's history as in `AutoProfile.Touched`, plus GPU limits below default as hardware items) only when asked, cached 60 s.
+  `HistoryStore.ReadOnly` reads history without the load path's rename-aside. The updater stops it with the monitor and recorder; the
+  App Maintenance installer must stop it too (quit event, or end `Tweak Bench.exe --share-agent`) before replacing the exe.
+- **Discovery**: UDP `{"tb":"discover","v":1}` to 255.255.255.255 and each up IPv4 adapter's subnet broadcast; agents answer
+  `{"tb":"here", id, name, version, pairing}` by unicast. SIO_UDP_CONNRESET is turned off on both sockets.
+- **Wire**: TCP, one JSON object per message after a 4-byte big-endian length (at most 8 MB), 15 s timeouts, one exchange per connection.
+- **Pairing** (SPAKE2, RFC 3526 group 14, g = 2, q = (p-1)/2; M and N = SHA-512 expansions of fixed labels, squared; w = SHA-256 of the
+  6 digits mod q; 256-bit secret exponents; peer elements must satisfy 1 < v < p-1 and v^q = 1). The PC being paired with opens a
+  window (`PairingWindow.Open`: crypto-random 6 digits, 5 minutes). Client: `pair1 {id, name, x}`. Agent: `PairingWindow.Take` (one try:
+  the code is cleared at once), `pair2 {id, name, y, confirm_server}`. Client checks it, sends `pair3 {confirm_client}`; agent checks,
+  saves the peer, answers `paired`. Transcript hash = SHA-256 of the length-prefixed label, both ids, X, Y, K and w; confirms and the
+  long-term key are HMACs of it with fixed labels. Both PCs store each other, so either can read the other while its sharing is on.
+- **Requests**: `hello {id, na}` -> `challenge {nb, proof = HMAC(key, "server proof", na, nb, server id, client id)}` -> `request {what,
+  name, mac = HMAC(key, "client proof", na, nb, what, client id)}`. Session key = HMAC(key, "session", na, nb). `settings` answers
+  `{iv, ct, mac}`: AES-256-CBC with HMAC(session, "encrypt"), then HMAC-SHA256 with HMAC(session, "authenticate") over iv and ct.
+  `unpair` removes the asker and answers `unpaired` with an HMAC of the session.
+- **Compare** (`ShareCompare.Compare`, pure): their on/off against this PC's status; same, not in this version (`NotHere`) and not
+  on/off there (`NotThere`) are counted. A difference is ticked when it can be applied, was changed by Tweak Bench there and is not in
+  `ShareHardware` (power plans, hibernate, never sleep, USB suspend, GPU scheduling, power throttling, print spooler). Unavailable here
+  = not applicable. `ShareComparison.Plan` puts turn-offs before turn-ons; `ToProfile` makes a normal profile of the ticked items.
+- **Firewall** (`ShareFirewall`, through `ISystem.Run`): `netsh advfirewall firewall add rule name="Tweak Bench sharing (TCP|UDP)"
+  dir=in action=allow program=<exe> protocol=... localport=47630 remoteip=localsubnet profile=private,domain` (delete then add, admin);
+  `show rule` exit code says whether it exists. Public networks come from `Get-NetConnectionProfile` (read-only).
+- **Page** (`SharePage`, id `share`): This PC (switch, status, firewall and public-network notes, Pair a new PC with a code dialog that
+  polls `pairing.json`), Paired PCs (Compare settings, Unpair), On this network (Search again, Connect by address, Pair), and the
+  comparison with a tick per difference, Tick suggested / all / none, Review & apply (stages through `TweakModel.StagePlan`) and Save as
+  profile. Rows that need administrator rights (when not elevated) or are blocked by the wrong-account rule cannot be ticked.
+
+### Profile format (for other tools, such as Muster)
+
+A profile is `data\profiles\<name>.json` (also what Export… writes): `{ "Schema": 1, "Name", "CreatedUtc" (ISO 8601 UTC), "Machine" (the
+PC it came from), "Tweaks": [ { "Id": "<category>.<name>", "On": true|false } ] }`. Ids are permanent; ids this version does not know are
+ignored. Other PCs saves only the rows the user ticked (hardware-specific rows are never ticked for them). A tool that sets up a fresh
+PC can drop a profile file into the profiles folder (or have the user import it) and the user applies it with History > Profiles >
+Review & apply.
+
 ## Notification pop-up position (src\Notify, helper)
 
 No Windows setting or API positions toast pop-ups, so a separate helper moves the window after Windows places it.

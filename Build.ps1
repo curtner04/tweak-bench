@@ -34,7 +34,7 @@ $compiler = Find-Roslyn
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $references = @(
     'mscorlib.dll', 'System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Web.Extensions.dll', 'System.Windows.Forms.dll',
-    'System.Xml.dll', 'System.Xaml.dll', 'System.Management.dll', 'System.ServiceProcess.dll', 'Microsoft.CSharp.dll',
+    'System.Xml.dll', 'System.Xaml.dll', 'System.Management.dll', 'System.ServiceProcess.dll', 'Microsoft.CSharp.dll', 'System.Numerics.dll', 'System.Security.dll',
     'WPF\PresentationCore.dll', 'WPF\PresentationFramework.dll', 'WPF\WindowsBase.dll', 'WPF\UIAutomationClient.dll', 'WPF\UIAutomationTypes.dll'
 ) | ForEach-Object { '/r:' + (Join-Path $framework $_) }
 $common = @('-noconfig', '-nologo', '-langversion:latest', '-nullable-', '-platform:x64', '-optimize+', '-debug-', '-codepage:65001', '-utf8output', '-nowarn:1591')
