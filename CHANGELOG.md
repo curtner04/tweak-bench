@@ -1,5 +1,11 @@
 # Tweak Bench changelog
 
+## 1.22.0 - 2026-12-21
+
+- New command for setting up a PC unattended: `"Tweak Bench.exe" --apply-profile <profile.json> --scope machine|user [--dry-run] [--report <file.json>]`. It applies a saved profile with no window, prompt or restore point, waits until it is done, and reports every tweak as JSON. Run it once as administrator for the system-wide settings and once as the person for their own. A second run changes nothing. It never restarts anything: the report says what still needs a restart. The README lists the exit codes.
+- **History**: when only your own half of a tweak was applied, it can be undone without administrator rights and leaves the system-wide half alone.
+- A change that Windows refused is no longer described as "could not be put back" when nothing had changed. Settings under your account's policies now say that only administrators can change them.
+
 ## 1.21.0 - 2026-12-21
 
 - What's using my PC: a **Network** column. It shows how much each app downloads and uploads right now, in Mbps with its processes added up; point at a number for each direction. Click the heading to sort by it, **Details** shows it per process, and the line at the top shows what the whole PC downloads and uploads. It needs Windows 11 version 24H2 or later. Windows only tells an administrator about its own services, so those show a dash unless Tweak Bench runs as administrator. Traffic between two programs on this PC counts for both. To make room, the video memory heading now says VRAM.

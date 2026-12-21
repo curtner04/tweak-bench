@@ -68,7 +68,10 @@ namespace TweakBench.Core
         static UnauthorizedAccessException Denied(Hive hive, string path, bool writing, Exception inner)
         {
             string key = Reg.Root(hive) + "\\" + path;
-            string text = hive == Hive.User
+            bool userPolicy = hive == Hive.User && (path ?? "").StartsWith(@"Software\Policies", StringComparison.OrdinalIgnoreCase);
+            string text = userPolicy && writing
+                ? "Windows did not allow changing " + key + ". " + Reg.UserPolicyReason
+                : hive == Hive.User
                 ? "Windows did not allow " + (writing ? "changing " : "reading ") + key + ". A policy or a security program may be protecting it."
                 : "Windows did not allow " + (writing ? "changing " : "reading ") + key + ". Run Tweak Bench as administrator and try again.";
             return new UnauthorizedAccessException(text, inner);

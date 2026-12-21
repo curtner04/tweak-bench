@@ -54,6 +54,12 @@ namespace TweakBench.Core
             get { string p = Path ?? ""; return Hive != Hive.User || p.IndexOf(@"\Policies\", StringComparison.OrdinalIgnoreCase) >= 0 || p.StartsWith(@"Policies\", StringComparison.OrdinalIgnoreCase); }
         }
 
+        /// <summary>True for a per-user Group Policy value: it is in the user's own hive, but Windows lets only administrators change it.</summary>
+        public bool IsUserPolicy
+        {
+            get { return Hive == Hive.User && (Path ?? "").StartsWith(@"Software\Policies\", StringComparison.OrdinalIgnoreCase); }
+        }
+
         /// <summary>Fluent: how Windows behaves when the value is absent.</summary>
         public RegValue WhenMissing(object behavesAs) { Missing = Reg.Normalize(ValueKind, behavesAs); return this; }
 
@@ -78,7 +84,8 @@ namespace TweakBench.Core
                 sys.WriteValue(Hive, Path, Name, kind, Reg.Decode(kind, before.Get("data")));
                 return;
             }
-            sys.DeleteValue(Hive, Path, Name);
+            // Nothing to delete when the change never got made (rolling back a refused write must not be refused again).
+            if (sys.ReadValue(Hive, Path, Name) != null) sys.DeleteValue(Hive, Path, Name);
             // Remove keys that Tweak Bench itself created, as long as nothing else was put in them since.
             string missingFrom = before.Get("missingFrom");
             if (!string.IsNullOrEmpty(missingFrom)) Reg.RemoveEmptyKeys(sys, Hive, Path, missingFrom);
@@ -368,6 +375,8 @@ namespace TweakBench.Core
         public const string DataCollectionPolicy = @"SOFTWARE\Policies\Microsoft\Windows\DataCollection";
         public const string SystemPolicy = @"SOFTWARE\Policies\Microsoft\Windows\System";
         public const string MachinePolicySystem = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+
+        public const string UserPolicyReason = "Only administrators can change this account's policy settings.";
 
         /// <summary>A DWORD value. <paramref name="windowsDefault"/> null deletes the value when restoring the default.</summary>
         public static RegValue Dword(Hive hive, string path, string name, uint on, uint? windowsDefault = null)

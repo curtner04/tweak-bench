@@ -275,6 +275,7 @@ It needs a Windows Firewall rule (added when you turn sharing on with administra
 | `--version` | Prints the version |
 | `--changelog` | Prints the changelog |
 | `--audit [file]` | Read-only report of every tweak's state on this PC |
+| `--apply-profile <profile.json> --scope machine\|user [--dry-run] [--report <file.json>]` | Applies a saved profile with no window (see below) |
 | `--network-check [file]` | Network health check as text (read-only; exit code 2 when a problem was found) |
 | `--network-report [--days N] [--all] [file]` | What the drop monitor recorded, with likely causes; from the latest fresh start unless `--all` |
 | `--network-bufferbloat [file]` / `--network-burst [N] [file]` | The stress tests as text (they send real traffic; exit code 2 on a problem) |
@@ -283,6 +284,32 @@ It needs a Windows Firewall rule (added when you turn sharing on with administra
 | `--net-monitor` | The background drop monitor itself (no window; started by the Network health switch and at sign-in) |
 | `--no-elevate` | Opens without asking for administrator rights |
 | `--render <folder> [--theme light\|dark]` | Development: renders every page from demo data to PNG files; never touches the PC |
+
+### Applying a profile unattended
+
+`--apply-profile` makes a PC match a profile from **History > Profiles > Export**. It opens no window and asks nothing. A PC takes two runs:
+
+- `--scope machine`, as administrator or SYSTEM, makes only the changes that need administrator rights.
+- `--scope user`, as the person who will use the PC, makes only the changes to their own settings.
+
+A tweak with both kinds of change gets each half from its own run. History records each run for the account it ran as. The command
+makes no restore point and never restarts anything. `--dry-run` reports what would happen and changes nothing.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Everything in scope matches the profile. Tweaks this PC or this version does not have are listed and skipped |
+| 1 | Bad arguments, not a profile, or the report cannot be written there. Nothing changed |
+| 2 | At least one tweak failed; the others were applied |
+| 3 | Wrong account: `machine` without administrator rights, or `user` as SYSTEM or as someone other than the signed-in person. Nothing changed |
+| 4 | Tweak Bench is open for this account. Nothing changed |
+
+The report goes to standard output and, with `--report`, to a file: `schema`, `version`, `scope`, `dry_run`, `exit_code`, `message` (why
+nothing ran, for codes 1, 3 and 4), `needs_explorer_restart`, `needs_sign_out`, `needs_pc_restart`, and `tweaks` with `id`, `title`,
+`want` (`on` or `off`), `result` and `message`. A result is `changed`, `already`, `unavailable` (on this PC), `unknown` (to this
+version), `other_scope` (nothing to do in this run) or `failed`. It holds no computer name, user name or file path.
+
+Two tweaks, **Keep web results out of Start search** and the Copilot policy, write a per-user policy that Windows lets only
+administrators change. Without administrator rights the `user` run reports them as failed.
 
 ## Building and testing
 

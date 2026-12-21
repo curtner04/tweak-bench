@@ -16,7 +16,7 @@ namespace TweakBench.Core
     {
         public static string AppFolder
         {
-            get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tweak Bench"); }
+            get { return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), "Tweak Bench"); }
         }
 
         public static string Data
@@ -30,6 +30,17 @@ namespace TweakBench.Core
 
         /// <summary>Machine-local logs (never transferred): a sibling of the data folder.</summary>
         public static string Logs { get { return System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Data.TrimEnd('\\')), "logs"); } }
+
+        /// <summary>Short stable id of the data folder (FNV-1a of its path), for names shared by every process that uses the same folder.</summary>
+        public static string DataId
+        {
+            get
+            {
+                uint h = 2166136261;
+                foreach (char c in Data.TrimEnd('\\', '/').ToLowerInvariant()) unchecked { h ^= c; h *= 16777619; }
+                return h.ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
 
         public static string SettingsFile { get { return System.IO.Path.Combine(Data, "settings.json"); } }
         public static string HistoryFile { get { return System.IO.Path.Combine(Data, "history.json"); } }
