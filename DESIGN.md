@@ -460,7 +460,8 @@ PC applies one with `--apply-profile`, or drops it into the profiles folder for 
   `Engine.Apply` take a scope and then judge, make, save and roll back only those changes. The app always uses `All`.
 - A scoped "on" entry in history holds only its half. `CannotUndo` and `Undo` look at the changes an entry holds. `TurnOff` collects the
   saved values from every open entry, newest first, and a scoped "off" leaves an entry open while its other half is still on.
-- Order is "off" first and exclusive alternatives last. If a profile asks for two alternatives, the last one listed wins and the other is
+- Order: "off" before "on"; alternatives (which include the power plans) last among the "off" ones and first among the "on" ones, because other
+  tweaks set values inside the active plan. If a profile asks for two alternatives, the last one listed wins and the other is
   reported as failed. States are read again afterwards, because exit code 0 promises a match.
 - **Locks.** The app and the command both hold `Local\TweakBench.App` and `Global\TweakBench.Data.<Paths.DataId>`. The second one is per data
   folder and is visible from every session, so SYSTEM is not blocked by a person's window but the same account is.

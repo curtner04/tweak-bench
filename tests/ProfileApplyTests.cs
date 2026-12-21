@@ -361,7 +361,8 @@ namespace TweakBench.Tests
             var on = new List<string>();
             foreach (Tweak x in Catalog.All)
                 if (x.ExclusiveGroup == null || Catalog.All.Last(o => o.ExclusiveGroup == x.ExclusiveGroup) == x) on.Add(x.Id); else on.Add("-" + x.Id);
-            var sys = new MemorySystem();
+            // Each power plan has its own values, so switching the plan and setting a value in it must happen in the right order.
+            var sys = new MemorySystem { PowerPerPlan = true };
             sys.SeedCatalogDefaults();
             var rig = new Rig(t, sys, Catalog.All.ToArray());
             foreach (bool want in new[] { true, false })

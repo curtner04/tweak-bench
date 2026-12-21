@@ -247,8 +247,9 @@ namespace TweakBench.Core
 
         static void Apply(List<Row> rows, Engine engine, string label, ChangeScope scope)
         {
-            // As in the app: "off" first, so taking an alternative back cannot undo the one that is meant to be on; alternatives last.
-            List<Row> todo = rows.Where(r => r.Result == null).OrderBy(r => !r.On ? 0 : r.Tweak.ExclusiveGroup == null ? 1 : 2).ToList();
+            // "Off" first, so taking an alternative back cannot undo the one that is meant to be on. A power plan is an alternative too, and
+            // other tweaks set values inside the active plan: those are taken back before the plan changes back, and set after it changes.
+            List<Row> todo = rows.Where(r => r.Result == null).OrderBy(r => !r.On ? (r.Tweak.ExclusiveGroup == null ? 0 : 1) : r.Tweak.ExclusiveGroup != null ? 2 : 3).ToList();
             BatchResult batch = engine.Apply(todo.Select(r => new PlanItem(r.Tweak, r.On)).ToList(), label, null, scope);
             for (int i = 0; i < todo.Count; i++)
             {
@@ -260,8 +261,8 @@ namespace TweakBench.Core
                 else if (r.Made && batch.HistoryError != null) r.Message = (r.Message + " Changed, but it could not be saved to History, so it cannot be undone from there.").Trim();
             }
             // Exit code 0 promises a match, so look again: another program, or a later tweak, may have changed something back.
-            foreach (Row r in todo)
-                if (r.Result != "failed" && !Satisfied(r, rows, engine, scope))
+            foreach (Row r in rows)
+                if ((r.Result == "changed" || r.Result == "already") && !Satisfied(r, rows, engine, scope))
                 {
                     r.Result = "failed";
                     r.Message = r.Made ? "The change was made, but Windows does not report it as " + (r.On ? "on" : "off") + "." : "It no longer matches the profile after the other changes.";
