@@ -184,10 +184,24 @@ namespace TweakBench.App
                     Directory.CreateDirectory(Paths.Logs);
                     try { File.Delete(ResultFile); } catch (Exception) { }
                     // Keep the verification logic in memory. Never execute a writable temporary script.
-                    string script = SelfUpdate.BuildScript(Process.GetCurrentProcess().Id, setup, NotificationPanel.AppExePath, target, ResultFile, InstallLog);
+                    bool allUsers = SelfUpdate.InstalledForAllUsers();
+                    string script = SelfUpdate.BuildScript(Process.GetCurrentProcess().Id, setup, NotificationPanel.AppExePath, target, ResultFile, InstallLog, allUsers);
                     string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
                     string args = "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" + script + "\"";
-                    if (ctx.IsElevated)
+                    if (allUsers)
+                    {
+                        // Installed for all users: the installer needs administrator rights (one Windows prompt).
+                        try
+                        {
+                            using (Process.Start(new ProcessStartInfo(shell, args)
+                            { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Environment.SystemDirectory })) { }
+                        }
+                        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+                        {
+                            throw new InvalidOperationException("Tweak Bench is installed for all users, so updating it needs administrator approval, and Windows' prompt was declined.");
+                        }
+                    }
+                    else if (ctx.IsElevated)
                     {
                         string reason;
                         if (!NormalRights.Start(shell, args, out reason))
