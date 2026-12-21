@@ -115,6 +115,17 @@ namespace TweakBench.Tests
             t.Check(script.Contains("'C:\\Users\\O''Neil\\AppData\\Local\\Programs\\Tweak Bench\\Tweak Bench.exe'"), "paths with an apostrophe are quoted");
             t.Check(script.IndexOf("Start-Process -FilePath 'C:\\Users\\O''Neil\\AppData\\Local\\Programs", StringComparison.Ordinal) > script.IndexOf("-Wait -PassThru", StringComparison.Ordinal), "Tweak Bench opens again after the installer finished");
             t.Check(script.Contains("'1.11.0|' + $code"), "the result file records the version and exit code");
+            t.Check(!script.Contains("/ALLUSERS") && !script.Contains("explorer.exe"), "a per-user update stays per-user");
+
+            // Installed for all users: runs elevated, asks the installer for all users, reopens the app through Explorer.
+            string machine = SelfUpdate.BuildScript(4321, @"C:\Users\Meghan\AppData\Local\Temp\Tweak Bench update\TB-Setup-1.11.0.exe",
+                @"C:\Program Files\Tweak Bench\Tweak Bench.exe", offer, @"C:\logs\update-result.txt", @"C:\logs\update-install.log", true);
+            t.Check(!machine.Contains("IsInRole"), "an all-users update may run elevated");
+            t.Check(machine.Contains("/ALLUSERS /LOG="), "the installer is asked for the all-users install");
+            t.Check(machine.Contains("Join-Path $env:SystemRoot 'explorer.exe'") && machine.Contains("'C:\\Program Files\\Tweak Bench\\Tweak Bench.exe'")
+                && machine.IndexOf("explorer.exe", StringComparison.Ordinal) > machine.IndexOf("-Wait -PassThru", StringComparison.Ordinal), "the app reopens as the signed-in user after the installer");
+            t.Check(!machine.Contains("\""), "the all-users command cannot terminate its quoted argument either");
+            t.Check(machine.Contains("Get-Process -Id 4321") && machine.Contains("ComputeHash($file)"), "the all-users finisher still waits and verifies");
         }
 
         static void ResultTests(T t)

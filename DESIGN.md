@@ -524,6 +524,10 @@ No Windows setting or API positions toast pop-ups, so a separate helper moves th
 - After saving pending choices, invoke a hidden standard-rights PowerShell finisher in memory. Wait for the old process,
   recheck the installer under a read lock, run it with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS /LOG=...`,
   write `version|exit code` to logs\update-result.txt and reopen Tweak Bench. The next start reports the result.
+- An install for all users (uninstall key only under HKLM, `SelfUpdate.InstalledForAllUsers`) cannot be updated with standard
+  rights: Inno keeps the previous install mode, respawns with `/ALLUSERS` and aborts with "must be logged in as an administrator"
+  (exit code 1). For that install the finisher is started with `runas` (one UAC prompt; declining keeps the app open), skips the
+  refuse-elevation check, passes `/ALLUSERS`, and reopens the app through `explorer.exe` so it runs as the signed-in user.
 - Development never runs an installer (hard rule 2): tests cover the version parsing, folder match, download check, script and
   result text only.
 

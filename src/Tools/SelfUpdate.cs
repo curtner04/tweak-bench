@@ -73,6 +73,22 @@ namespace TweakBench.Tools
             catch (Exception) { return false; }
         }
 
+        /// <summary>
+        /// True when Tweak Bench was installed for all users (its uninstall entry is under HKLM and not HKCU). Such an install can only be
+        /// updated with administrator rights: Inno Setup keeps the previous install mode and asks for /ALLUSERS.
+        /// </summary>
+        public static bool InstalledForAllUsers()
+        {
+            try
+            {
+                using (RegistryKey user = Registry.CurrentUser.OpenSubKey(UninstallKey))
+                    if (user != null && !string.IsNullOrWhiteSpace(user.GetValue("InstallLocation") as string)) return false;
+                using (RegistryKey machine = Registry.LocalMachine.OpenSubKey(UninstallKey))
+                    return machine != null && !string.IsNullOrWhiteSpace(machine.GetValue("InstallLocation") as string);
+            }
+            catch (Exception) { return false; }
+        }
+
         /// <summary>Where the installer put Tweak Bench for this user (or for all users), or null when it was never installed.</summary>
         public static string InstallLocation()
         {
@@ -205,13 +221,23 @@ namespace TweakBench.Tools
         /// </summary>
         public static string BuildScript(int appPid, string setupExe, string appExe, UpdateOffer offer, string resultFile, string logFile)
         {
+            return BuildScript(appPid, setupExe, appExe, offer, resultFile, logFile, false);
+        }
+
+        /// <summary>
+        /// The finisher. A per-user install runs it with standard rights (and it refuses administrator rights, so files never land in
+        /// another account's profile). An install for all users runs it elevated: it then passes /ALLUSERS and opens Tweak Bench again
+        /// through Explorer, so the app comes back as the signed-in user, not as the administrator who approved the prompt.
+        /// </summary>
+        public static string BuildScript(int appPid, string setupExe, string appExe, UpdateOffer offer, string resultFile, string logFile, bool allUsers)
+        {
             string pid = appPid.ToString(CultureInfo.InvariantCulture);
             var sb = new StringBuilder();
             sb.AppendLine("$ErrorActionPreference = 'Stop'");
             sb.AppendLine("$code = -3");
             sb.AppendLine("$file = $null");
             sb.AppendLine("try {");
-            sb.AppendLine("  if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }");
+            if (!allUsers) sb.AppendLine("  if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }");
             sb.AppendLine("  $deadline = [DateTime]::UtcNow.AddSeconds(120)");
             sb.AppendLine("  while (Get-Process -Id " + pid + " -ErrorAction SilentlyContinue) {");
             sb.AppendLine("    if ([DateTime]::UtcNow -gt $deadline) { exit 1 }");
@@ -222,14 +248,15 @@ namespace TweakBench.Tools
             sb.AppendLine("  try { $hash = [BitConverter]::ToString($sha.ComputeHash($file)).Replace('-', '') } finally { $sha.Dispose() }");
             sb.AppendLine("  if ($file.Length -eq " + offer.Bytes.ToString(CultureInfo.InvariantCulture) + " -and $hash -eq " + Quote(offer.Sha256) + ") {");
             sb.AppendLine("    $code = -2");
-            sb.AppendLine("    $opts = " + Quote(SilentArguments + " /LOG=") + " + [char]34 + " + Quote(logFile) + " + [char]34");
+            sb.AppendLine("    $opts = " + Quote(SilentArguments + (allUsers ? " /ALLUSERS" : "") + " /LOG=") + " + [char]34 + " + Quote(logFile) + " + [char]34");
             sb.AppendLine("    $p = Start-Process -FilePath " + Quote(setupExe) + " -ArgumentList $opts -Wait -PassThru");
             sb.AppendLine("    $code = $p.ExitCode");
             sb.AppendLine("  }");
             sb.AppendLine("} catch {} finally { if ($file) { $file.Dispose() } }");
             sb.AppendLine("try { [IO.File]::WriteAllText(" + Quote(resultFile) + ", " + Quote(offer.Version + "|") + " + $code) } catch {}");
             sb.AppendLine("try { Remove-Item -LiteralPath " + Quote(setupExe) + " -ErrorAction SilentlyContinue } catch {}");
-            sb.AppendLine("try { Start-Process -FilePath " + Quote(appExe) + " } catch {}");
+            if (allUsers) sb.AppendLine("try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ([char]34 + " + Quote(appExe) + " + [char]34) } catch {}");
+            else sb.AppendLine("try { Start-Process -FilePath " + Quote(appExe) + " } catch {}");
             return sb.ToString();
         }
 
