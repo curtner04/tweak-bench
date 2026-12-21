@@ -372,7 +372,8 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
 
 - **Sampler** (`ResourceSampler.cs`): one `NtQuerySystemInformation(SystemProcessInformation)` call per sample gives every
   process's CPU time, private memory, parent and start time; the idle process gives total CPU. Per-process GPU load and VRAM come
-  from the PDH counters `\GPU Engine(*)\Utilization Percentage` and `\GPU Process Memory(*)\Dedicated Usage` (sum per engine type,
+  from the PDH counters `\GPU Engine(*)\Utilization Percentage` and `\GPU Process Memory(*)\Dedicated Usage`
+  (or `Local Usage` where that is smaller: Dedicated Usage leaks for long-running programs; see `GpuCounters.Smaller`) (sum per engine type,
   then the busiest engine per adapter); DXGI maps adapter LUIDs to names and NVML gives each NVIDIA card's watts, limit and load.
   `ResourceNames.Group` folds processes into apps: same image name, and hosted helpers (WebView2 and similar) count under their
   parent. Names come from a small Windows map, then `NetActivity.FriendlyName`, then the file description.

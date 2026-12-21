@@ -55,6 +55,13 @@ namespace TweakBench.Tests
             t.Equal(100.0, over["0x0_0x1"], "a card's load stops at 100");
             var mem = GpuCounters.MemoryByPid(new[] { KV("pid_60204_luid_0x00000000_0x028fdb9c_phys_0", 2e9), KV("pid_60204_luid_0x00000000_0x02870444_phys_0", 1e9), KV("junk", 5) });
             t.Equal(3000000000L, mem[60204], "video memory added up over cards");
+            var real = GpuCounters.Smaller(
+                new List<KeyValuePair<string, double>> { KV("pid_7_luid_0x0_0xA_phys_0", 5701227823104), KV("pid_7_luid_0x0_0xB_phys_0", 1e8), KV("pid_8_luid_0x0_0xA_phys_0", 3e9) },
+                new List<KeyValuePair<string, double>> { KV("pid_7_luid_0x0_0xa_phys_0", 229326848), KV("pid_7_luid_0x0_0xb_phys_0", 7e8), KV("pid_9_luid_0x0_0xa_phys_0", 5) });
+            var realMem = GpuCounters.MemoryByPid(real);
+            t.Equal(329326848L, realMem[7], "a runaway counter gives way to what is on the card; built-in graphics keeps its dedicated part");
+            t.Equal(3000000000L, realMem[8], "a process with one counter keeps it");
+            t.Check(!realMem.ContainsKey(9), "only processes with dedicated memory");
             t.Equal("0x00000000_0x000190a9", GpuAdapters.Luid(0, 0x190a9), "DXGI LUID written like the counters");
         }
 
@@ -168,6 +175,10 @@ namespace TweakBench.Tests
             t.Check(ResourceTimeline.AppLine(net.Apps[1]).Contains("network 400 Mbps down, 0.5 Mbps up"), "network use in words");
             t.Check(ResourceTimeline.Describe(net)[1].Contains("network 412 Mbps down"), "the total in words");
             t.Check(ResourceTimeline.Combine(new[] { net, back })["vortex"].PeakNet == 400.75, "highest network use over a stretch");
+
+            r.Apps[0].VramMb = 5437115; r.Apps[1].VramMb = 28000;
+            var odd = ResourceRecord.Parse(r.Format());
+            t.Check(odd.Apps[0].VramMb == 0 && odd.Apps[1].VramMb == 28000, "impossible video memory in an old recording is left out");
 
             // What is kept of a reading.
             var s = new ResourceSample { Time = time, HasCpu = true, Cpu = 50, MemUsedMb = 1, MemTotalMb = 2 };
