@@ -1,5 +1,9 @@
 # Tweak Bench changelog
 
+## 1.21.2 - 2026-12-21
+
+- **Update now works when Tweak Bench is installed for all users** (installed with administrator rights, in Program Files). Before, the installer stopped at once ("You must be logged in as an administrator") and Tweak Bench reopened on the old version. Such an install now asks Windows for administrator approval once, installs, and opens Tweak Bench again as you. Installs for one user update as before, without a prompt. A PC already on 1.19.1 to 1.21.1 that is installed for all users needs this version installed once by hand with TB-Setup.exe; after that, Update now works.
+
 ## 1.21.1 - 2026-12-21
 
 - What's using my PC: fixed impossible **VRAM** numbers, such as thousands of GB for a small program that has run for days. Windows' own counter for that (the one Task Manager shows) can keep growing without the memory being in use, so Tweak Bench now also reads what is really on the card and shows the smaller number. The recorder does the same. Impossible numbers in older recordings (over 128 GB) are left out; smaller mistakes in them cannot be told apart from real use.
