@@ -5,6 +5,19 @@ using System.Linq;
 
 namespace TweakBench.Core
 {
+    /// <summary>
+    /// Which changes of a tweak an action covers. A tweak can mix changes to this account's own settings with system-wide ones;
+    /// a windowless apply makes each kind in its own pass. The app itself always uses <see cref="All"/>.
+    /// </summary>
+    public enum ChangeScope
+    {
+        All,
+        /// <summary>Only the changes that need administrator rights. Never touches the current user's hive.</summary>
+        Machine,
+        /// <summary>Only the changes to the current user's own settings.</summary>
+        User
+    }
+
     public sealed class ChangeStatus
     {
         public Change Change;
@@ -114,7 +127,18 @@ namespace TweakBench.Core
 
         public static string BuildText(int build) { return build >= 22000 ? "Windows 11" : "Windows build " + build; }
 
-        public TweakStatus Status(Tweak t)
+        public static bool InScope(Change c, ChangeScope scope)
+        {
+            return scope == ChangeScope.All || c.NeedsAdmin == (scope == ChangeScope.Machine);
+        }
+
+        /// <summary>True when the tweak has at least one change in the scope.</summary>
+        public static bool HasScope(Tweak t, ChangeScope scope) { return t.Changes.Any(c => InScope(c, scope)); }
+
+        public TweakStatus Status(Tweak t) { return Status(t, ChangeScope.All); }
+
+        /// <summary>The state of a tweak, judged only on its changes in <paramref name="scope"/> (the others are not read or listed).</summary>
+        public TweakStatus Status(Tweak t, ChangeScope scope)
         {
             var st = new TweakStatus { Tweak = t };
             if (t.MinBuild > 0 && System.Build < t.MinBuild) { st.State = TweakState.Unavailable; st.Reason = "Needs " + BuildText(t.MinBuild) + (t.MinBuild == 22000 ? "" : " or newer") + "; this PC has build " + System.Build + "."; return st; }
@@ -128,6 +152,7 @@ namespace TweakBench.Core
             int on = 0, off = 0, unknown = 0;
             foreach (Change c in t.Changes)
             {
+                if (!InScope(c, scope)) continue;
                 var cs = new ChangeStatus { Change = c };
                 st.Changes.Add(cs);
                 try { cs.Unavailable = c.UnavailableReason(System); } catch (Exception ex) { cs.Unavailable = ex.Message; }
@@ -152,12 +177,13 @@ namespace TweakBench.Core
         }
 
         /// <summary>Changes that exist on this PC (optional ones that are unavailable are left out), in catalog order with their index.</summary>
-        List<KeyValuePair<int, Change>> Available(Tweak t)
+        List<KeyValuePair<int, Change>> Available(Tweak t, ChangeScope scope = ChangeScope.All)
         {
             var list = new List<KeyValuePair<int, Change>>();
             for (int i = 0; i < t.Changes.Count; i++)
             {
                 Change c = t.Changes[i];
+                if (!InScope(c, scope)) continue;
                 string reason = null;
                 try { reason = c.UnavailableReason(System); } catch (Exception ex) { reason = ex.Message; }
                 if (reason != null && c.Optional) continue;
@@ -194,8 +220,14 @@ namespace TweakBench.Core
             return errors;
         }
 
-        /// <summary>Applies a plan in order. <paramref name="progress"/> gets (done, total, current title).</summary>
-        public BatchResult Apply(IList<PlanItem> plan, string label, Action<int, int, string> progress = null)
+        /// <summary>True when the snapshot belongs to a change this version of the tweak still has.</summary>
+        static bool Matches(Tweak t, Snapshot s) { return s.Index >= 0 && s.Index < t.Changes.Count && t.Changes[s.Index].Kind == s.Kind; }
+
+        /// <summary>
+        /// Applies a plan in order. <paramref name="progress"/> gets (done, total, current title). With a <paramref name="scope"/> only
+        /// that kind of change is judged, made, saved in history and rolled back.
+        /// </summary>
+        public BatchResult Apply(IList<PlanItem> plan, string label, Action<int, int, string> progress = null, ChangeScope scope = ChangeScope.All)
         {
             lock (gate)
             {
@@ -207,7 +239,7 @@ namespace TweakBench.Core
                 foreach (PlanItem item in plan)
                 {
                     if (progress != null) progress(done, plan.Count, item.Tweak.Title);
-                    ItemResult r = item.TurnOn ? TurnOn(item, batch) : TurnOff(item, batch, consumed);
+                    ItemResult r = item.TurnOn ? TurnOn(item, batch, scope) : TurnOff(item, batch, consumed, scope);
                     result.Items.Add(r);
                     if (r.Ok && !r.Skipped)
                     {
@@ -245,18 +277,19 @@ namespace TweakBench.Core
             }
         }
 
-        static bool ChangesCurrentUser(Tweak t)
+        static bool ChangesCurrentUser(IEnumerable<Change> changes)
         {
-            foreach (Change c in t.Changes) { var r = c as RegValue; if (r != null && r.Hive == Hive.User) return true; }
+            foreach (Change c in changes) { var r = c as RegValue; if (r != null && r.Hive == Hive.User) return true; }
             return false;
         }
 
-        ItemResult Precheck(PlanItem item)
+        ItemResult Precheck(PlanItem item, ChangeScope scope)
         {
-            TweakStatus st = Status(item.Tweak);
+            TweakStatus st = Status(item.Tweak, scope);
+            List<Change> changes = item.Tweak.Changes.Where(c => InScope(c, scope)).ToList();
             if (st.State == TweakState.Unavailable) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = st.Reason ?? "Not available on this PC." };
-            if (!string.IsNullOrEmpty(WrongUserReason) && ChangesCurrentUser(item.Tweak)) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = WrongUserReason };
-            if (item.Tweak.NeedsAdmin && !System.IsElevated) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = "Needs administrator rights. Choose \"Run as administrator\" and try again." };
+            if (!string.IsNullOrEmpty(WrongUserReason) && ChangesCurrentUser(changes)) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = WrongUserReason };
+            if (changes.Any(c => c.NeedsAdmin) && !System.IsElevated) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = "Needs administrator rights. Choose \"Run as administrator\" and try again." };
             if (item.TurnOn && st.State == TweakState.On) return new ItemResult { Item = item, Ok = true, Skipped = true, Message = "Already on." };
             if (!item.TurnOn && st.State == TweakState.Off) return new ItemResult { Item = item, Ok = true, Skipped = true, Message = "Already off." };
             return null;
@@ -270,13 +303,13 @@ namespace TweakBench.Core
             return false;
         }
 
-        ItemResult TurnOn(PlanItem item, HistoryBatch batch)
+        ItemResult TurnOn(PlanItem item, HistoryBatch batch, ChangeScope scope)
         {
-            ItemResult pre = Precheck(item);
+            ItemResult pre = Precheck(item, scope);
             if (pre != null) return pre;
             Tweak t = item.Tweak;
             var entry = new HistoryEntry { TweakId = t.Id, Title = t.Title, Action = "on" };
-            List<KeyValuePair<int, Change>> changes = Available(t);
+            List<KeyValuePair<int, Change>> changes = Available(t, scope);
             try { entry.Before = CaptureAll(changes); }
             catch (Exception ex) { return new ItemResult { Item = item, Ok = false, Message = "Could not read the current state, so nothing was changed: " + ex.Message }; }
             int applied = 0;
@@ -298,27 +331,42 @@ namespace TweakBench.Core
             }
         }
 
-        ItemResult TurnOff(PlanItem item, HistoryBatch batch, List<HistoryEntry> consumed)
+        bool IsOnNow(Change c) { try { return c.IsOn(System) == true; } catch (Exception) { return false; } }
+
+        ItemResult TurnOff(PlanItem item, HistoryBatch batch, List<HistoryEntry> consumed, ChangeScope scope)
         {
-            ItemResult pre = Precheck(item);
+            ItemResult pre = Precheck(item, scope);
             if (pre != null) return pre;
             Tweak t = item.Tweak;
             var entry = new HistoryEntry { TweakId = t.Id, Title = t.Title, Action = "off" };
-            List<KeyValuePair<int, Change>> changes = Available(t);
+            List<KeyValuePair<int, Change>> changes = Available(t, scope);
             try { entry.Before = CaptureAll(changes); }
             catch (Exception ex) { return new ItemResult { Item = item, Ok = false, Message = "Could not read the current state, so nothing was changed: " + ex.Message }; }
-            HistoryEntry prior = History == null ? null : History.LatestOpenOn(t.Id, IsThisPc);
+            // The newest "on" entry holds the values from before. When it covers only one kind of change (a scoped apply), an older open
+            // entry can hold the rest.
+            List<HistoryEntry> open = History == null ? new List<HistoryEntry>() : History.OpenOn(t.Id, IsThisPc);
             try
             {
                 string how;
-                if (prior != null)
+                var covered = new HashSet<int>();
+                var used = new List<HistoryEntry>();
+                foreach (HistoryEntry prior in open)
                 {
-                    List<string> errors = RestoreAll(t, prior.Before);
+                    bool newest = ReferenceEquals(prior, open[0]);
+                    List<Snapshot> parts = prior.Before.Where(s => !covered.Contains(s.Index) && (scope == ChangeScope.All && newest || Matches(t, s) && InScope(t.Changes[s.Index], scope))).ToList();
+                    if (parts.Count == 0 && !(newest && scope == ChangeScope.All)) continue;
+                    List<string> errors = RestoreAll(t, parts);
                     if (errors.Count > 0) throw new InvalidOperationException(string.Join("; ", errors));
+                    foreach (Snapshot s in parts) covered.Add(s.Index);
+                    used.Add(prior);
+                }
+                if (used.Count > 0)
+                {
                     // Parts added to the tweak after it was turned on have no saved value: give them the Windows default.
-                    var covered = new HashSet<int>(prior.Before.Select(s => s.Index));
                     for (int i = changes.Count - 1; i >= 0; i--) if (!covered.Contains(changes[i].Key)) changes[i].Value.RestoreDefault(System);
-                    consumed.Add(prior);
+                    // An entry stays open while a part outside this scope is still on: turning that part off needs its saved value.
+                    foreach (HistoryEntry e in used)
+                        if (scope == ChangeScope.All || !e.Before.Any(s => !covered.Contains(s.Index) && Matches(t, s) && IsOnNow(t.Changes[s.Index]))) consumed.Add(e);
                     how = "Turned off (restored the values from before it was turned on).";
                 }
                 else
@@ -326,6 +374,9 @@ namespace TweakBench.Core
                     for (int i = changes.Count - 1; i >= 0; i--) changes[i].Value.RestoreDefault(System);
                     how = "Turned off (Windows default restored).";
                 }
+                // A scoped apply promises "off", so a part that was already on before Tweak Bench gets the Windows default as well.
+                if (scope != ChangeScope.All)
+                    for (int i = changes.Count - 1; i >= 0; i--) if (IsOnNow(changes[i].Value)) changes[i].Value.RestoreDefault(System);
                 entry.Ok = true;
                 batch.Entries.Add(entry);
                 return new ItemResult { Item = item, Ok = true, Message = how };
@@ -339,6 +390,13 @@ namespace TweakBench.Core
             }
         }
 
+        /// <summary>The changes an entry saved, so half of a mixed tweak can be undone on its own. The whole tweak when that cannot be told.</summary>
+        static List<Change> Covered(Tweak t, HistoryEntry entry)
+        {
+            if (entry.Before.Count == 0 || entry.Before.Any(s => !Matches(t, s))) return t.Changes;
+            return entry.Before.Select(s => t.Changes[s.Index]).ToList();
+        }
+
         /// <summary>Why an entry cannot be undone here, or null when it can.</summary>
         public string CannotUndo(HistoryBatch batch, HistoryEntry entry)
         {
@@ -348,8 +406,8 @@ namespace TweakBench.Core
             if (!IsThisPc(batch)) return "Made on " + batch.Machine + ". Undo is only possible on that PC.";
             Tweak t = find(entry.TweakId);
             if (t == null) return "This version of Tweak Bench no longer has that tweak.";
-            if (!string.IsNullOrEmpty(WrongUserReason) && ChangesCurrentUser(t)) return WrongUserReason;
-            if (t.NeedsAdmin && !System.IsElevated) return "Needs administrator rights.";
+            if (!string.IsNullOrEmpty(WrongUserReason) && ChangesCurrentUser(Covered(t, entry))) return WrongUserReason;
+            if (Covered(t, entry).Any(c => c.NeedsAdmin) && !System.IsElevated) return "Needs administrator rights.";
             return null;
         }
 
@@ -364,7 +422,7 @@ namespace TweakBench.Core
                 if (why != null) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = why };
                 var undo = new HistoryBatch { Id = Guid.NewGuid().ToString("N"), TimeUtc = Now(), Label = "Undo: " + entry.Title, Machine = Machine, MachineId = MachineId, User = User };
                 var record = new HistoryEntry { TweakId = t.Id, Title = t.Title, Action = "undo" };
-                try { record.Before = CaptureAll(Available(t)); } catch (Exception) { record.Before = new List<Snapshot>(); }
+                try { record.Before = CaptureAll(Available(t).Where(kv => entry.Before.Any(s => s.Index == kv.Key)).ToList()); } catch (Exception) { record.Before = new List<Snapshot>(); }
                 List<string> errors = RestoreAll(t, entry.Before);
                 record.Ok = errors.Count == 0;
                 if (!record.Ok) record.Error = string.Join("; ", errors);

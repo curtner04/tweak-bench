@@ -154,6 +154,13 @@ namespace TweakBench.Core
 
         public HistoryEntry LatestOpenOn(string tweakId, Func<HistoryBatch, bool> isThisPc) { HistoryBatch b; return LatestOpenOn(tweakId, isThisPc, out b); }
 
+        /// <summary>Every successful "on" entry for a tweak on this PC that has not been undone, newest first.</summary>
+        public List<HistoryEntry> OpenOn(string tweakId, Func<HistoryBatch, bool> isThisPc)
+        {
+            lock (gate)
+                return Data.Batches.Where(isThisPc).SelectMany(b => b.Entries).Where(e => e.TweakId == tweakId && e.Action == "on" && e.Ok && e.UndoneUtc == null).Reverse().ToList();
+        }
+
         public HistoryBatch FindBatch(string id) { lock (gate) return Data.Batches.FirstOrDefault(b => b.Id == id); }
     }
 

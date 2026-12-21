@@ -64,6 +64,8 @@ namespace TweakBench.Core
         /// "reg HKCU\Software\X\Name", "service Name", "task \Path\Name" or "power SUB/SETTING/ac".
         /// </summary>
         public Func<string, bool> FailWhen;
+        /// <summary>Tests: like Windows, each power plan keeps its own values once they are changed (off: one set for every plan).</summary>
+        public bool PowerPerPlan;
 
         // ------------------------------------------------------------------------------------------------ setup helpers
 
@@ -390,11 +392,18 @@ namespace TweakBench.Core
 
         static string PowerKey(string subgroup, string setting, bool ac) { return (subgroup ?? "") + "/" + (setting ?? "") + "/" + (ac ? "ac" : "dc"); }
 
+        string PlanKey(string subgroup, string setting, bool ac)
+        {
+            RegData active = ReadValue(Hive.Machine, PowerSchemesKey, "ActivePowerScheme");
+            return (active == null ? BalancedPlan : (string)active.Data) + "/" + PowerKey(subgroup, setting, ac);
+        }
+
         public uint? GetPowerValue(string subgroup, string setting, bool ac)
         {
             lock (gate)
             {
                 uint v;
+                if (PowerPerPlan && power.TryGetValue(PlanKey(subgroup, setting, ac), out v)) return v;
                 return power.TryGetValue(PowerKey(subgroup, setting, ac), out v) ? (uint?)v : null;
             }
         }
@@ -402,7 +411,7 @@ namespace TweakBench.Core
         public void SetPowerValue(string subgroup, string setting, bool ac, uint value)
         {
             CheckWrite(Hive.Machine, "power " + PowerKey(subgroup, setting, ac), true);
-            lock (gate) power[PowerKey(subgroup, setting, ac)] = value;
+            lock (gate) power[PowerPerPlan ? PlanKey(subgroup, setting, ac) : PowerKey(subgroup, setting, ac)] = value;
         }
 
         // ------------------------------------------------------------------------------------------------ programs

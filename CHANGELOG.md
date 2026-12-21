@@ -1,5 +1,11 @@
 # Tweak Bench changelog
 
+## 1.22.0 - 2026-12-21
+
+- New command for setting up a PC unattended: `"Tweak Bench.exe" --apply-profile <profile.json> --scope machine|user [--dry-run] [--report <file.json>]`. It applies a saved profile with no window, prompt or restore point, waits until it is done, and reports every tweak as JSON. Run it once as administrator for the system-wide settings and once as the person for their own. A second run changes nothing. It never restarts anything: the report says what still needs a restart. The README lists the exit codes.
+- **History**: when only your own half of a tweak was applied, it can be undone without administrator rights and leaves the system-wide half alone.
+- A change that Windows refused is no longer described as "could not be put back" when nothing had changed. Settings under your account's policies now say that only administrators can change them.
+
 ## 1.21.2 - 2026-12-21
 
 - **Update now works when Tweak Bench is installed for all users** (installed with administrator rights, in Program Files). Before, the installer stopped at once ("You must be logged in as an administrator") and Tweak Bench reopened on the old version. Such an install now asks Windows for administrator approval once, installs, and opens Tweak Bench again as you. Installs for one user update as before, without a prompt. A PC already on 1.19.1 to 1.21.1 that is installed for all users needs this version installed once by hand with TB-Setup.exe; after that, Update now works.

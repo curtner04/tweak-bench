@@ -606,14 +606,16 @@ namespace TweakBench.Tools
         public void Start(IPAddress address, int port, bool discovery)
         {
             // With any free port (tests), the TCP port picked may be reserved for UDP (Windows excluded port ranges): try another one.
+            // Windows hands out neighbouring ports and reserves them in blocks, so the retries pick their own, spread out.
+            var random = new Random(Guid.NewGuid().GetHashCode());
             for (int attempt = 0; ; attempt++)
             {
-                tcp = new TcpListener(address, port);
-                tcp.Start(16);
-                Port = ((IPEndPoint)tcp.LocalEndpoint).Port;
-                if (!discovery) break;
+                tcp = new TcpListener(address, port == 0 && attempt > 0 ? random.Next(20000, 60000) : port);
                 try
                 {
+                    tcp.Start(16);
+                    Port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+                    if (!discovery) break;
                     udp = new UdpClient(new IPEndPoint(address, Port));
                     break;
                 }

@@ -446,13 +446,28 @@ on the network can change a PC.
   comparison with a tick per difference, Tick suggested / all / none, Review & apply (stages through `TweakModel.StagePlan`) and Save as
   profile. Rows that need administrator rights (when not elevated) or are blocked by the wrong-account rule cannot be ticked.
 
-### Profile format (for other tools, such as Muster)
+### Profile format (for other tools)
 
 A profile is `data\profiles\<name>.json` (also what Export… writes): `{ "Schema": 1, "Name", "CreatedUtc" (ISO 8601 UTC), "Machine" (the
 PC it came from), "Tweaks": [ { "Id": "<category>.<name>", "On": true|false } ] }`. Ids are permanent; ids this version does not know are
 ignored. Other PCs saves only the rows the user ticked (hardware-specific rows are never ticked for them). A tool that sets up a fresh
-PC can drop a profile file into the profiles folder (or have the user import it) and the user applies it with History > Profiles >
-Review & apply.
+PC applies one with `--apply-profile`, or drops it into the profiles folder for the user to apply with History > Profiles > Review & apply.
+
+### Applying without a window (`src\Core\ProfileApply.cs`)
+
+- The README has the arguments, exit codes and report. `ProfileApply.Host` supplies everything Windows-specific, so the tests run the
+  whole command against `MemorySystem`.
+- **Scopes split changes, not tweaks** (`ChangeScope`, `Engine.InScope`: `Machine` = `NeedsAdmin`, `User` = the rest). `Engine.Status` and
+  `Engine.Apply` take a scope and then judge, make, save and roll back only those changes. The app always uses `All`.
+- A scoped "on" entry in history holds only its half. `CannotUndo` and `Undo` look at the changes an entry holds. `TurnOff` collects the
+  saved values from every open entry, newest first, and a scoped "off" leaves an entry open while its other half is still on.
+- Order: "off" before "on"; alternatives (which include the power plans) last among the "off" ones and first among the "on" ones, because other
+  tweaks set values inside the active plan. If a profile asks for two alternatives, the last one listed wins and the other is
+  reported as failed. States are read again afterwards, because exit code 0 promises a match.
+- **Locks.** The app and the command both hold `Local\TweakBench.App` and `Global\TweakBench.Data.<Paths.DataId>`. The second one is per data
+  folder and is visible from every session, so SYSTEM is not blocked by a person's window but the same account is.
+- HKCU `Software\Policies` is writable only for administrators (`RegValue.IsUserPolicy`). The user pass tries and reports the refusal;
+  the dry run predicts it.
 
 ## Notification pop-up position (src\Notify, helper)
 

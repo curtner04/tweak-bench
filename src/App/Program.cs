@@ -65,6 +65,7 @@ namespace TweakBench.App
             {
                 if (args.Length > 0 && args[0] == "--version") { WriteOut(Release.Version); return 0; }
                 if (args.Length > 0 && args[0] == "--changelog") { WriteOut(ReleaseNotes.Read()); return 0; }
+                if (args.Length > 0 && args[0] == ProfileApply.Argument) return RunApplyProfile(args);
                 if (args.Length > 0 && args[0] == "--audit") return RunAudit(args);
                 if (args.Length > 0 && args[0] == "--event-report") return RunEventReport(args);
                 if (args.Length > 0 && args[0] == "--diagnose") return RunDiagnose(args);
@@ -102,7 +103,19 @@ namespace TweakBench.App
                 using (mutex)
                 {
                     if (!SingleInstance.TryAcquire(mutex, fromRestart || fromElevation ? 10000 : 0)) { TellAlreadyRunning(false); return 0; }
-                    try { return RunApp(args, fromRestart || fromElevation, noElevate); }
+                    try
+                    {
+                        // The history and settings files belong to one program at a time, also across Windows sessions.
+                        using (IDisposable data = HoldMutex(DataMutexName, fromRestart || fromElevation ? 10000 : 3000))
+                        {
+                            if (data == null)
+                            {
+                                MessageBox.Show("Tweak Bench is busy for this account: a profile is being applied in the background, or it is open in another Windows session. Try again in a moment.", "Tweak Bench", MessageBoxButton.OK, MessageBoxImage.Information);
+                                return 0;
+                            }
+                            return RunApp(args, fromRestart || fromElevation, noElevate);
+                        }
+                    }
                     finally { try { mutex.ReleaseMutex(); } catch (Exception) { } }
                 }
             }
@@ -248,6 +261,74 @@ namespace TweakBench.App
         }
 
         // ------------------------------------------------------------------ command-line modes
+
+        /// <summary>One per data folder, seen from every Windows session ("Local\" names are not).</summary>
+        static string DataMutexName { get { return @"Global\TweakBench.Data." + Paths.DataId; } }
+
+        sealed class HeldMutex : IDisposable
+        {
+            readonly Mutex mutex;
+            public HeldMutex(Mutex mutex) { this.mutex = mutex; }
+            public void Dispose() { try { mutex.ReleaseMutex(); } catch (Exception) { } mutex.Dispose(); }
+        }
+
+        /// <summary>Takes a named mutex on this thread until disposed, or returns null when another program has it.</summary>
+        static IDisposable HoldMutex(string name, int waitMs)
+        {
+            Mutex mutex;
+            try { mutex = new Mutex(false, name); }
+            catch (UnauthorizedAccessException) { return null; }     // an elevated copy owns it
+            if (SingleInstance.TryAcquire(mutex, waitMs)) return new HeldMutex(mutex);
+            mutex.Dispose();
+            return null;
+        }
+
+        sealed class HeldPair : IDisposable
+        {
+            readonly IDisposable first, second;
+            public HeldPair(IDisposable first, IDisposable second) { this.first = first; this.second = second; }
+            public void Dispose() { second.Dispose(); first.Dispose(); }
+        }
+
+        /// <summary>The app's own locks, so its window cannot open (or be open) while a profile is applied. Null when they are taken.</summary>
+        static IDisposable TakeAppLocks()
+        {
+            if (SingleInstance.TransferWindowOpen()) return null;    // Export / import is replacing the data folder
+            IDisposable window = HoldMutex(MutexName, 0);
+            if (window == null) return null;
+            IDisposable data = null;
+            try { data = HoldMutex(DataMutexName, 0); }
+            finally { if (data == null) window.Dispose(); }
+            return data == null ? null : new HeldPair(window, data);
+        }
+
+        /// <summary>
+        /// --apply-profile FILE --scope machine|user [--dry-run] [--report FILE]: see <see cref="ProfileApply"/>. It never shows a message, asks
+        /// for administrator rights or reads the app's settings, and it works as SYSTEM without a desktop.
+        /// </summary>
+        static int RunApplyProfile(string[] args)
+        {
+            try
+            {
+                return ProfileApply.Run(args, new ProfileApply.Host
+                {
+                    Version = Release.Version,
+                    System = () => new RealSystem(),
+                    IsServiceAccount = () =>
+                    {
+                        using (WindowsIdentity me = WindowsIdentity.GetCurrent())
+                            return me.IsSystem || me.User.IsWellKnown(WellKnownSidType.LocalServiceSid) || me.User.IsWellKnown(WellKnownSidType.NetworkServiceSid);
+                    },
+                    IsOtherAccount = () => IsElevated() && SystemInfo.ExplorerOwnerDiffers(),
+                    TakeLock = TakeAppLocks,
+                    History = readOnly => readOnly ? HistoryStore.ReadOnly(Paths.HistoryFile) : HistoryStore.Load(),
+                    Profiles = new ProfileStore(),
+                    Output = WriteOut,
+                    Log = (message, ex) => { if (ex != null) AppLog.Error(message, ex); else AppLog.Warn(message); },
+                });
+            }
+            catch (Exception ex) { AppLog.Error("Could not apply the profile", ex); return ProfileApply.BadInput; }
+        }
 
         static int RunAudit(string[] args)
         {
