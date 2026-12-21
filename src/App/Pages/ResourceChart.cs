@@ -12,8 +12,8 @@ using TweakBench.Tools;
 namespace TweakBench.App
 {
     /// <summary>
-    /// The resource timeline: four charts on one time axis (never one chart with two scales). Graphics card power as a line per card; then
-    /// processor, graphics load and memory as bars stacked by app (the five apps that mattered most in their own colours, the rest as
+    /// The resource timeline: up to five charts on one time axis (never one chart with two scales). Graphics card power as a line per card; then
+    /// processor, graphics load, memory and (when recorded) network use as bars stacked by app (the five apps that mattered most in their own colours, the rest as
     /// Other). Hovering shows that moment's numbers; clicking picks it for the details below. Colours come from the theme.
     /// </summary>
     public sealed class ResourceChart
@@ -34,6 +34,7 @@ namespace TweakBench.App
         readonly Border tip = new Border { Padding = new Thickness(10, 7, 10, 7), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), IsHitTestVisible = false, Visibility = Visibility.Collapsed, MaxWidth = 360 };
         readonly TextBlock tipText = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         readonly double powerHeight;
+        readonly bool hasNet;
         double plotLeft = 52, plotWidth, top, bottom;
         int selected = -1;
         public readonly FrameworkElement Root;
@@ -49,10 +50,12 @@ namespace TweakBench.App
             this.shortTimes = shortTimes;
             this.picked = picked;
             powerHeight = this.cards.Count > 0 ? PowerHeight : 0;
+            hasNet = this.buckets.Any(b => b.HasNet);   // recordings before 1.21.0 have no network numbers
+            int lanes = hasNet ? 4 : 3;
 
             var stack = new StackPanel();
             stack.Children.Add(Legend());
-            canvas.Height = (powerHeight > 0 ? TitleHeight + powerHeight + Gap : 0) + 3 * (TitleHeight + BarHeight) + 2 * Gap + AxisHeight;
+            canvas.Height = (powerHeight > 0 ? TitleHeight + powerHeight + Gap : 0) + lanes * (TitleHeight + BarHeight) + (lanes - 1) * Gap + AxisHeight;
             canvas.SizeChanged += (s, e) => Draw();
             canvas.MouseMove += OnMove;
             canvas.MouseLeave += (s, e) => { cursor.Visibility = Visibility.Collapsed; tip.Visibility = Visibility.Collapsed; };
@@ -167,7 +170,7 @@ namespace TweakBench.App
                 y = laneBottom + Gap + TitleHeight;
             }
 
-            // ---- three lanes stacked by app
+            // ---- the lanes stacked by app
             double maxGpu = Math.Max(100, buckets.Max(b => b.Apps.Values.Sum(a => a.Gpu)));
             double maxMem = Math.Max(1024, buckets.Max(b => Math.Max(b.MemTotalMb, b.MemUsedMb)));
             Stacked("Processor (% of all cores), by app", y, 100, b => b.Cpu, a => a.Cpu, "100%");
@@ -176,6 +179,15 @@ namespace TweakBench.App
             y += BarHeight + Gap + TitleHeight;
             Stacked("Memory in use, by app", y, maxMem, b => b.MemUsedMb, a => a.MemMb, ResourceTimeline.Gb(maxMem));
             y += BarHeight;
+            if (hasNet)
+            {
+                // Traffic between programs on this PC never reaches an adapter, so the apps together can be above the adapters' total.
+                Func<ResourceBucket, double> net = b => Math.Max(b.HasNet ? b.NetDown + b.NetUp : 0, b.Apps.Values.Sum(a => a.Net));
+                double maxNet = Math.Max(10, buckets.Max(net));
+                y += Gap + TitleHeight;
+                Stacked("Network by app (Mbps, download and upload)", y, maxNet, net, a => a.Net, Math.Ceiling(maxNet).ToString("N0", CultureInfo.CurrentCulture));
+                y += BarHeight;
+            }
             bottom = y;
 
             // Time axis: start, middle, end.
@@ -285,9 +297,15 @@ namespace TweakBench.App
                     b.PeakWatts.TryGetValue(card, out peak);
                     lines.Add(ResourceNames.ShortGpu(card) + ": " + ResourceTimeline.W(w) + (peak > w + 5 ? ", up to " + ResourceTimeline.W(peak) : "") + (b.Util.TryGetValue(card, out util) ? ", load " + ResourceTimeline.Pct(util) : ""));
                 }
-                lines.Add("Processor " + ResourceTimeline.Pct(b.Cpu) + " · memory " + ResourceTimeline.Gb(b.MemUsedMb));
-                foreach (var a in b.Apps.Values.Where(a => a.Cpu >= 1 || a.Gpu >= 5).OrderByDescending(a => Math.Max(a.Cpu * 2, a.Gpu)).Take(5))
-                    lines.Add("   " + a.Name + ": " + (a.Cpu >= 0.5 ? "processor " + ResourceTimeline.Pct(a.Cpu) : "") + (a.Gpu >= 1 ? (a.Cpu >= 0.5 ? ", " : "") + "graphics " + ResourceTimeline.Pct(a.Gpu) + (a.Card.Length > 0 ? " on " + a.Card : "") : ""));
+                lines.Add("Processor " + ResourceTimeline.Pct(b.Cpu) + " · memory " + ResourceTimeline.Gb(b.MemUsedMb) + (b.HasNet ? " · " + ResourceTimeline.NetText(b.NetDown, b.NetUp) : ""));
+                foreach (var a in b.Apps.Values.Where(a => a.Cpu >= 1 || a.Gpu >= 5 || a.Net >= 20).OrderByDescending(a => Math.Max(a.Cpu * 2, Math.Max(a.Gpu, Math.Min(100, a.Net / 5)))).Take(5))
+                {
+                    var parts = new List<string>();
+                    if (a.Cpu >= 0.5) parts.Add("processor " + ResourceTimeline.Pct(a.Cpu));
+                    if (a.Gpu >= 1) parts.Add("graphics " + ResourceTimeline.Pct(a.Gpu) + (a.Card.Length > 0 ? " on " + a.Card : ""));
+                    if (a.Net >= 1) parts.Add("network " + ResourceTimeline.Mbps(a.Net));
+                    lines.Add("   " + a.Name + ": " + string.Join(", ", parts));
+                }
                 lines.Add("Click for every app at this time");
             }
             tipText.Text = string.Join("\n", lines);

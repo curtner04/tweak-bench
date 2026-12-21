@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -22,6 +23,8 @@ namespace TweakBench.Tools
         public long CpuTime;
         /// <summary>Private working set in bytes: Task Manager's "Memory" column.</summary>
         public long Memory;
+        /// <summary>Bytes received and sent since it started, traffic inside this PC included; -1 when Windows does not say (<see cref="NetCounters"/>).</summary>
+        public long NetIn = -1, NetOut = -1;
     }
 
     /// <summary>Every process at one moment, plus the processor's idle time (for the total).</summary>
@@ -51,6 +54,9 @@ namespace TweakBench.Tools
         public string Image = "";
         public double Cpu, Gpu;
         public long Memory, GpuMemory;
+        /// <summary>Network use in Mbps (download, upload); NaN when it is not known.</summary>
+        public double NetDown = double.NaN, NetUp = double.NaN;
+        public double Net { get { return NetDown + NetUp; } }
     }
 
     /// <summary>An app: its processes added up (a browser's tabs, an Electron app's helpers, WebView2 under the app that hosts it).</summary>
@@ -68,6 +74,9 @@ namespace TweakBench.Tools
         /// <summary>Short name of that card ("RTX 3070"); empty when it used none.</summary>
         public string GpuCard = "";
         public long Memory, GpuMemory;
+        /// <summary>Network use in Mbps, its processes added up; NaN when none of them could be read.</summary>
+        public double NetDown = double.NaN, NetUp = double.NaN;
+        public double Net { get { return NetDown + NetUp; } }
         public int Processes;
         public List<ProcUse> Procs = new List<ProcUse>();
     }
@@ -80,6 +89,10 @@ namespace TweakBench.Tools
         public bool HasCpu;
         public double Cpu;
         public long MemUsedMb, MemTotalMb;
+        /// <summary>What the network adapters carried, in Mbps (NaN when not known). Unlike the apps' numbers it leaves out traffic inside this PC.</summary>
+        public double NetDown = double.NaN, NetUp = double.NaN;
+        /// <summary>True when Windows reports network use per process (Windows 11 24H2 and later).</summary>
+        public bool HasNet;
         public List<GpuReading> Gpus = new List<GpuReading>();
         public List<AppUse> Apps = new List<AppUse>();
     }
@@ -156,6 +169,110 @@ namespace TweakBench.Tools
             if (!GlobalMemoryStatusEx(ref m)) { usedMb = totalMb = 0; return; }
             totalMb = (long)(m.TotalPhys >> 20);
             usedMb = (long)((m.TotalPhys - m.AvailPhys) >> 20);
+        }
+    }
+
+    /// <summary>
+    /// Network bytes per process from Windows' own counters (NtQueryInformationProcess, ProcessNetworkIoCounters: Windows 11 24H2 and later).
+    /// Works without administrator rights for the user's own programs; Windows' services and other users' programs only say when Tweak Bench runs
+    /// as administrator. The counts include traffic between programs on this PC (127.0.0.1).
+    /// </summary>
+    public static class NetCounters
+    {
+        [StructLayout(LayoutKind.Sequential)] struct Counters { public long BytesIn, BytesOut; }
+        [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process, int infoClass, out Counters info, int length, IntPtr returned);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+        const int ProcessNetworkIoCounters = 114;
+        const uint QueryLimitedInformation = 0x1000;
+
+        static bool? supported;
+
+        /// <summary>Whether this Windows version keeps the counters (asked once, about this process).</summary>
+        public static bool Supported
+        {
+            get
+            {
+                if (!supported.HasValue)
+                {
+                    long i, o;
+                    using (var me = Process.GetCurrentProcess()) supported = Read(me.Id, out i, out o);
+                }
+                return supported.Value;
+            }
+        }
+
+        static bool Read(int pid, out long bytesIn, out long bytesOut)
+        {
+            bytesIn = bytesOut = -1;
+            IntPtr h = OpenProcess(QueryLimitedInformation, false, pid);
+            if (h == IntPtr.Zero) return false;
+            try
+            {
+                Counters c;
+                if (NtQueryInformationProcess(h, ProcessNetworkIoCounters, out c, Marshal.SizeOf(typeof(Counters)), IntPtr.Zero) != 0) return false;
+                bytesIn = c.BytesIn; bytesOut = c.BytesOut;
+                return true;
+            }
+            finally { CloseHandle(h); }
+        }
+
+        /// <summary>Fills in every process's counters; the ones Windows does not answer for stay -1.</summary>
+        public static void Fill(ProcSnapshot snap)
+        {
+            if (!Supported) return;
+            foreach (var p in snap.Procs)
+            {
+                if (p.Pid <= 4) continue;
+                long i, o;
+                if (Read(p.Pid, out i, out o)) { p.NetIn = i; p.NetOut = o; }
+            }
+        }
+
+        /// <summary>Mbps from two counts (0 when the count went back).</summary>
+        public static double Mbps(long before, long after, double seconds) { return seconds <= 0 ? double.NaN : Math.Max(0, after - before) * 8 / 1e6 / seconds; }
+    }
+
+    /// <summary>What the PC's own network adapters carried (Ethernet and Wi-Fi with a gateway; virtual adapters would count the same traffic twice).</summary>
+    public sealed class AdapterTotals
+    {
+        List<NetworkInterface> adapters;
+        DateTime listed = DateTime.MinValue;
+        readonly Dictionary<string, long[]> before = new Dictionary<string, long[]>();
+        long clock;
+
+        static bool Counts(NetworkInterface n)
+        {
+            if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback || n.NetworkInterfaceType == NetworkInterfaceType.Tunnel) return false;
+            string d = n.Description + " " + n.Name;
+            foreach (string s in new[] { "virtual", "vethernet", "hyper-v", "vpn", "tap-", "wintun", "wireguard" })
+                if (d.IndexOf(s, StringComparison.OrdinalIgnoreCase) >= 0) return false;
+            return n.GetIPProperties().GatewayAddresses.Count > 0;
+        }
+
+        /// <summary>Mbps since the last call (NaN on the first call, and when no adapter answers). Never throws.</summary>
+        public void Read(out double down, out double up)
+        {
+            down = up = double.NaN;
+            try
+            {
+                if (adapters == null || DateTime.Now - listed > TimeSpan.FromMinutes(1)) { adapters = NetworkInterface.GetAllNetworkInterfaces().Where(Counts).ToList(); listed = DateTime.Now; }
+                long now = Stopwatch.GetTimestamp();
+                double seconds = clock == 0 ? 0 : (now - clock) / (double)Stopwatch.Frequency;
+                clock = now;
+                foreach (var n in adapters)
+                {
+                    var s = n.GetIPStatistics();
+                    long[] old;
+                    if (seconds > 0 && before.TryGetValue(n.Id, out old))
+                    {
+                        down = (double.IsNaN(down) ? 0 : down) + NetCounters.Mbps(old[0], s.BytesReceived, seconds);
+                        up = (double.IsNaN(up) ? 0 : up) + NetCounters.Mbps(old[1], s.BytesSent, seconds);
+                    }
+                    before[n.Id] = new[] { s.BytesReceived, s.BytesSent };
+                }
+            }
+            catch (Exception) { adapters = null; }
         }
     }
 
@@ -553,9 +670,15 @@ namespace TweakBench.Tools
                 if (capacity > 0)
                 {
                     ProcInfo old;
-                    long delta = before.TryGetValue(p.Pid, out old) && old.CreateTime == p.CreateTime ? p.CpuTime - old.CpuTime
-                        : p.CreateTime > 0 && prev != null && DateTime.FromFileTimeUtc(p.CreateTime) >= prev.Time.ToUniversalTime() ? p.CpuTime : 0;
+                    bool same = before.TryGetValue(p.Pid, out old) && old.CreateTime == p.CreateTime;
+                    bool started = !same && p.CreateTime > 0 && DateTime.FromFileTimeUtc(p.CreateTime) >= prev.Time.ToUniversalTime();
+                    long delta = same ? p.CpuTime - old.CpuTime : started ? p.CpuTime : 0;
                     use.Cpu = Math.Max(0, Math.Min(100, delta / capacity * 100));
+                    if (p.NetIn >= 0 && (same ? old.NetIn >= 0 : started))
+                    {
+                        use.NetDown = NetCounters.Mbps(same ? old.NetIn : 0, p.NetIn, seconds);
+                        use.NetUp = NetCounters.Mbps(same ? old.NetOut : 0, p.NetOut, seconds);
+                    }
                 }
                 string card = "";
                 Dictionary<string, double> g;
@@ -577,6 +700,11 @@ namespace TweakBench.Tools
                 app.Cpu += use.Cpu;
                 app.Memory += use.Memory;
                 app.GpuMemory += use.GpuMemory;
+                if (!double.IsNaN(use.Net))
+                {
+                    app.NetDown = (double.IsNaN(app.NetDown) ? 0 : app.NetDown) + use.NetDown;
+                    app.NetUp = (double.IsNaN(app.NetUp) ? 0 : app.NetUp) + use.NetUp;
+                }
                 if (use.Gpu > app.Gpu) { app.Gpu = use.Gpu; if (card.Length > 0) app.GpuCard = card; }
             }
             foreach (var a in apps.Values)
@@ -648,6 +776,7 @@ namespace TweakBench.Tools
         GpuCounters gpu;
         bool gpuTried;
         readonly AppNames names = new AppNames();
+        readonly AdapterTotals network = new AdapterTotals();
         Dictionary<string, string> adapters;
         DateTime adaptersRead = DateTime.MinValue;
         readonly int cpus = Environment.ProcessorCount;
@@ -659,6 +788,7 @@ namespace TweakBench.Tools
             if (adapters == null || DateTime.Now - adaptersRead > TimeSpan.FromMinutes(10)) { adapters = GpuAdapters.Read(); adaptersRead = DateTime.Now; }
 
             ProcSnapshot cur = ProcReader.Read();
+            NetCounters.Fill(cur);
             List<KeyValuePair<string, double>> engineItems = null, memoryItems = null;
             if (gpu != null) try { gpu.Read(out engineItems, out memoryItems); } catch (Exception) { }
             engineItems = engineItems ?? new List<KeyValuePair<string, double>>();
@@ -667,6 +797,10 @@ namespace TweakBench.Tools
             var s = new ResourceSample { Time = cur.Time, HasCpu = prev != null };
             // After sleep or a long stall the shares would be averaged over the gap: start again instead.
             if (prev != null && (cur.Clock - prev.Clock) / (double)Stopwatch.Frequency > 30) { prev = null; s.HasCpu = false; }
+            s.HasNet = NetCounters.Supported;
+            double down, up;
+            network.Read(out down, out up);
+            if (s.HasCpu) { s.NetDown = down; s.NetUp = up; }
             s.Cpu = ResourceNames.TotalCpu(prev, cur, cpus);
             long used, total;
             ProcReader.Memory(out used, out total);

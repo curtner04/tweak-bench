@@ -16,7 +16,7 @@ using TweakBench.Tools;
 namespace TweakBench.App
 {
     /// <summary>
-    /// What's using my PC: "Right now" lists apps (their processes added up) by processor, graphics and memory use, with an End button;
+    /// What's using my PC: "Right now" lists apps (their processes added up) by processor, graphics, memory and network use, with an End button;
     /// "Timeline" shows what the background recorder ("Tweak Bench.exe --resource-recorder") saw, so a UPS alarm or a slow moment can be
     /// looked up afterwards. Read-only apart from End, the recorder's own files and its sign-in entry.
     /// </summary>
@@ -24,7 +24,7 @@ namespace TweakBench.App
     {
         static readonly string[] RangeNames = { "Last 15 minutes", "Last hour", "Last 6 hours", "Last 24 hours", "Last 7 days" };
         static readonly TimeSpan[] RangeLengths = { TimeSpan.FromMinutes(15), TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(24), TimeSpan.FromDays(7) };
-        static readonly string[] ColumnNames = { "App", "Processor", "Graphics", "Memory", "Video memory" };
+        static readonly string[] ColumnNames = { "App", "Processor", "Graphics", "Memory", "Video memory", "Network" };
         const int MaxBuckets = 240;
 
         bool timelineTab;
@@ -65,7 +65,7 @@ namespace TweakBench.App
 
         public override string Id { get { return "resources"; } }
         public override string Title { get { return "What's using my PC"; } }
-        public override string Subtitle { get { return "Which apps use the processor, graphics cards and memory now, and a timeline to look back at what ran when."; } }
+        public override string Subtitle { get { return "Which apps use the processor, graphics cards, memory and network now, and a timeline to look back at what ran when."; } }
         public override string Glyph { get { return ""; } }
 
         /// <summary>Called once when Tweak Bench opens: when the recorder is wanted, makes sure this version runs it. Quiet unless something fails.</summary>
@@ -164,7 +164,7 @@ namespace TweakBench.App
             nowHost.Children.Add(head);
             // Keep the focused header button in the visual tree across two-second sample updates.
             nowHost.Children.Add(Ui.Card(Ui.Stack(0, HeaderRow(liveSort, RenderRows, sortBox), rows)));
-            var foot = Ui.Para("Processor is a share of the whole processor (all cores), as in Task Manager. Graphics is the busiest part of the busiest card the app uses. Memory is what the app keeps for itself (Task Manager's Memory column). Ending an app closes all of its processes at once, and anything unsaved in it is lost. Tweak Bench does not offer to end parts of Windows.", "Muted", 12);
+            var foot = Ui.Para("Processor is a share of the whole processor (all cores), as in Task Manager. Graphics is the busiest part of the busiest card the app uses. Memory is what the app keeps for itself (Task Manager's Memory column). Network is download plus upload, and counts traffic between programs on this PC too; point at a number for each direction. Ending an app closes all of its processes at once, and anything unsaved in it is lost. Tweak Bench does not offer to end parts of Windows.", "Muted", 12);
             foot.Margin = new Thickness(0, 10, 0, 0);
             nowHost.Children.Add(foot);
             summary.Children.Add(Ui.Text("Measuring…", "Muted", false, 13));
@@ -217,6 +217,7 @@ namespace TweakBench.App
             summary.Children.Clear();
             var totals = new List<string> { "Processor " + ResourceTimeline.Pct(sample.Cpu) };
             if (sample.MemTotalMb > 0) totals.Add("memory " + ResourceTimeline.Gb(sample.MemUsedMb) + " of " + ResourceTimeline.Gb(sample.MemTotalMb));
+            if (!double.IsNaN(sample.NetDown)) totals.Add(ResourceTimeline.NetText(sample.NetDown, sample.NetUp));
             summary.Children.Add(Ui.Text(string.Join(" · ", totals), "Text", true, 15, true));
             foreach (var g in sample.Gpus)
             {
@@ -262,9 +263,10 @@ namespace TweakBench.App
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 90, MaxWidth = 150 });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(84) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(98) });
-            if (actions) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(124) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(80) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+            if (actions) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(114) });
             return g;
         }
 
@@ -292,6 +294,19 @@ namespace TweakBench.App
             return text;
         }
 
+        /// <summary>An app's network use: the total in the cell, each direction (or why it is not known) in the tooltip.</summary>
+        TextBlock NetCell(double down, double up, string brush = null)
+        {
+            double total = down + up;
+            bool known = !double.IsNaN(total);
+            var t = Cell(!known ? "–" : total >= 0.05 ? ResourceTimeline.Mbps(total) : "", brush ?? (known ? "Text" : "Muted"));
+            t.ToolTip = known ? "Download " + ResourceTimeline.Mbps(down) + ", upload " + ResourceTimeline.Mbps(up)
+                : !sample.HasNet ? "Windows keeps network use per app from Windows 11 version 24H2 on; this PC has an older version"
+                : !sample.HasCpu ? "Measuring…"
+                : "Windows only tells an administrator this one's network use. Run Tweak Bench as administrator to see it.";
+            return t;
+        }
+
         static Grid HeaderRow(ResourceSort sort, Action render, ComboBox fallback = null)
         {
             var g = Columns(fallback != null);
@@ -305,7 +320,7 @@ namespace TweakBench.App
                     int i = Grid.GetColumn(button);
                     var column = (ResourceColumn)i;
                     bool active = sort.Column == column;
-                    string caption = column == ResourceColumn.VideoMemory ? "Video mem." : ColumnNames[i];
+                    string caption = column == ResourceColumn.VideoMemory ? "VRAM" : ColumnNames[i];
                     string label = "Sort by " + ColumnNames[i].ToLowerInvariant();
                     button.Content = !active ? caption : column == ResourceColumn.App ? caption + " " + arrow : arrow + " " + caption;
                     Ui.Ref(button, Control.BackgroundProperty, active ? "Selected" : "Card2");
@@ -356,6 +371,7 @@ namespace TweakBench.App
             Put(g, GraphicsCell(a.Gpu, a.GpuCard), 2);
             Put(g, Cell(ResourceTimeline.Gb(a.Memory >> 20), Heat(a.Memory >> 20, 16384, 49152)), 3);
             Put(g, Cell(a.GpuMemory >= 1 << 20 ? ResourceTimeline.Gb(a.GpuMemory >> 20) : ""), 4);
+            Put(g, NetCell(a.NetDown, a.NetUp), 5);
 
             bool open = expanded.Contains(a.Key);
             var details = Ui.Button(open ? "Hide" : "Details", () => { if (!expanded.Remove(a.Key)) expanded.Add(a.Key); RenderRows(); }, "Link", "List this app's processes");
@@ -365,7 +381,7 @@ namespace TweakBench.App
             if (why != null) ToolTipService.SetShowOnDisabled(end, true);
             var buttons = Ui.Row(8, details, end);
             buttons.HorizontalAlignment = HorizontalAlignment.Right;
-            Put(g, buttons, 5);
+            Put(g, buttons, 6);
 
             var panel = new StackPanel();
             panel.Children.Add(g);
@@ -383,11 +399,12 @@ namespace TweakBench.App
                     Put(pg, Cell(p.Gpu >= 0.5 ? ResourceTimeline.Pct(p.Gpu) : "", "Muted"), 2);
                     Put(pg, Cell(ResourceTimeline.Gb(p.Memory >> 20), "Muted"), 3);
                     Put(pg, Cell(p.GpuMemory >= 1 << 20 ? ResourceTimeline.Gb(p.GpuMemory >> 20) : "", "Muted"), 4);
+                    Put(pg, NetCell(p.NetDown, p.NetUp, "Muted"), 5);
                     if (why == null && !Ctx.IsDemo)
                     {
                         var one = Ui.Button("End", () => EndProcs(a.Name + " (process " + p.Pid + ")", new[] { p }, 1), "Link", "Close only this process");
                         one.HorizontalAlignment = HorizontalAlignment.Right;
-                        Put(pg, one, 5);
+                        Put(pg, one, 6);
                     }
                     foreach (TextBlock t in pg.Children.OfType<TextBlock>()) t.FontSize = 12;
                     list.Children.Add(pg);
@@ -425,14 +442,16 @@ namespace TweakBench.App
         {
             if (sample == null) return;
             var lines = new List<string> { "Tweak Bench " + Release.Version + " · what's using this PC at " + sample.Time.ToString("g", CultureInfo.CurrentCulture) };
-            lines.Add("Processor " + ResourceTimeline.Pct(sample.Cpu) + ", memory " + ResourceTimeline.Gb(sample.MemUsedMb) + " of " + ResourceTimeline.Gb(sample.MemTotalMb));
+            lines.Add("Processor " + ResourceTimeline.Pct(sample.Cpu) + ", memory " + ResourceTimeline.Gb(sample.MemUsedMb) + " of " + ResourceTimeline.Gb(sample.MemTotalMb)
+                + (double.IsNaN(sample.NetDown) ? "" : ", " + ResourceTimeline.NetText(sample.NetDown, sample.NetUp)));
             foreach (var g in sample.Gpus) lines.Add(g.Short + ": " + (double.IsNaN(g.Watts) ? "" : ResourceTimeline.W(g.Watts) + ", ") + "load " + (double.IsNaN(g.Util) ? "?" : ResourceTimeline.Pct(g.Util)));
             foreach (var f in ResourceAdvice.Now(sample)) lines.Add(f.Text);
             lines.Add("");
             foreach (var a in liveSort.Sort(sample.Apps).Take(40))
                 lines.Add(a.Name + " (" + a.Image + ", " + a.Processes + (a.Processes == 1 ? " process" : " processes") + "): processor " + ResourceTimeline.Pct(a.Cpu)
                     + (a.Gpu >= 0.5 ? ", graphics " + ResourceTimeline.Pct(a.Gpu) + (a.GpuCard.Length > 0 ? " on " + a.GpuCard : "") : "") + ", memory " + ResourceTimeline.Gb(a.Memory >> 20)
-                    + (a.GpuMemory >= 1 << 20 ? ", video memory " + ResourceTimeline.Gb(a.GpuMemory >> 20) : ""));
+                    + (a.GpuMemory >= 1 << 20 ? ", video memory " + ResourceTimeline.Gb(a.GpuMemory >> 20) : "")
+                    + (a.Net >= 0.05 ? ", " + ResourceTimeline.NetText(a.NetDown, a.NetUp) : ""));
             Ui.CopyText(string.Join(Environment.NewLine, lines));
             Ctx.SetStatus("The list was copied.", false);
         }
@@ -443,7 +462,7 @@ namespace TweakBench.App
         {
             // ---- the recorder
             var head = Ui.Text("Background recorder", "Text", true, 14);
-            var text = Ui.Para("Every second it reads each NVIDIA card's power draw, and every 5 seconds it notes the processor, memory and graphics use and the apps behind them. It runs without a window or administrator rights, also while Tweak Bench is closed, starts when you sign in, and uses about as little power as Windows allows (efficiency mode). Days are compressed when they end; a day takes about 1 to 2 MB.", "Muted", 12);
+            var text = Ui.Para("Every second it reads each NVIDIA card's power draw, and every 5 seconds it notes the processor, memory, graphics and network use and the apps behind them. It runs without a window or administrator rights, also while Tweak Bench is closed, starts when you sign in, and uses about as little power as Windows allows (efficiency mode). Days are compressed when they end; a day takes about 1 to 2 MB.", "Muted", 12);
             recorderBox = Ui.Style(new CheckBox { Content = "Record in the background", HorizontalAlignment = HorizontalAlignment.Left }, "Switch");
             recorderBox.IsChecked = Ctx.Settings.ResourceRecorder;
             recorderBox.Click += (s, e) => OnToggle();
@@ -690,7 +709,7 @@ namespace TweakBench.App
             panel.Children.Add(headings);
             panel.Children.Add(apps);
             RenderMomentApps(apps, r);
-            string blurb = "The apps that used the most processor, graphics or memory at this moment (smaller ones are only in the totals)."
+            string blurb = "The apps that used the most processor, graphics, memory or network at this moment (smaller ones are only in the totals)."
                 + (b != null && b.Count > 1 ? " This bar covers " + b.Count + " readings from " + b.Start.ToString("T", CultureInfo.CurrentCulture) + " to " + b.End.ToString("T", CultureInfo.CurrentCulture) + "; this is the one with the highest card power." : "");
             detailHost.Children.Add(ToolsUi.GroupCard("At " + ResourceTimeline.When(r.Time, "ddd d MMM"), blurb, new UIElement[] { panel }));
         }
@@ -709,6 +728,9 @@ namespace TweakBench.App
                 Put(row, GraphicsCell(a.Gpu, a.Card), 2);
                 Put(row, Cell(ResourceTimeline.Gb(a.MemMb), Heat(a.MemMb, 16384, 49152)), 3);
                 Put(row, Cell(a.VramMb > 0 ? ResourceTimeline.Gb(a.VramMb) : ""), 4);
+                var net = Cell(a.Net >= 0.05 ? ResourceTimeline.Mbps(a.Net) : "");
+                if (a.Net >= 0.05) net.ToolTip = "Download " + ResourceTimeline.Mbps(a.NetDown) + ", upload " + ResourceTimeline.Mbps(a.NetUp);
+                Put(row, net, 5);
                 var border = new Border { Child = row, Padding = new Thickness(2, 5, 2, 5), BorderThickness = new Thickness(0, 1, 0, 0) };
                 Ui.Ref(border, Border.BorderBrushProperty, "Border");
                 panel.Children.Add(border);
@@ -727,23 +749,23 @@ namespace TweakBench.App
 
         static ResourceSample DemoSample()
         {
-            var s = new ResourceSample { Time = DateTime.Now, HasCpu = true, Cpu = 71.4, MemUsedMb = 92160, MemTotalMb = 129024 };
+            var s = new ResourceSample { Time = DateTime.Now, HasCpu = true, Cpu = 71.4, MemUsedMb = 92160, MemTotalMb = 129024, HasNet = true, NetDown = 214, NetUp = 14.2 };
             s.Gpus.Add(new GpuReading { Name = "NVIDIA GeForce RTX 5090", Watts = 61.2, LimitW = 400, Util = 7 });
             s.Gpus.Add(new GpuReading { Name = "NVIDIA GeForce RTX 3070", Watts = 147.8, LimitW = 150, Util = 98 });
             s.Gpus.Add(new GpuReading { Name = "AMD Radeon(TM) Graphics", Util = 4 });
-            Func<string, string, string, double, double, string, long, long, int, AppUse> app = (key, name, image, cpu, gpu, card, memMb, vramMb, procs) =>
+            Func<string, string, string, double, double, string, long, long, int, double, double, AppUse> app = (key, name, image, cpu, gpu, card, memMb, vramMb, procs, down, up) =>
             {
-                var a = new AppUse { Key = key, Name = name, Image = image, Cpu = cpu, Gpu = gpu, GpuCard = card, Memory = memMb << 20, GpuMemory = vramMb << 20, Processes = procs };
-                for (int i = 0; i < procs; i++) a.Procs.Add(new ProcUse { Pid = 4000 + 17 * i, Image = image, Cpu = cpu / procs, Memory = (memMb << 20) / procs });
+                var a = new AppUse { Key = key, Name = name, Image = image, Cpu = cpu, Gpu = gpu, GpuCard = card, Memory = memMb << 20, GpuMemory = vramMb << 20, Processes = procs, NetDown = down, NetUp = up };
+                for (int i = 0; i < procs; i++) a.Procs.Add(new ProcUse { Pid = 4000 + 17 * i, Image = image, Cpu = cpu / procs, Memory = (memMb << 20) / procs, NetDown = down / procs, NetUp = up / procs });
                 return a;
             };
-            s.Apps.Add(app("chrome", "Chrome", "chrome.exe", 46.2, 3, "Radeon Graphics", 69632, 410, 221));
-            s.Apps.Add(app("unrealeditor", "Unreal Editor", "UnrealEditor.exe", 11.8, 97, "RTX 3070", 14336, 6900, 1));
-            s.Apps.Add(app("claude", "Claude", "claude.exe", 3.1, 2, "Radeon Graphics", 2410, 160, 18));
-            s.Apps.Add(app("svchost", "Windows services", "svchost.exe", 1.9, 0, "", 3150, 0, 96));
-            s.Apps.Add(app("msmpeng", "Microsoft Defender", "MsMpEng.exe", 1.1, 0, "", 610, 0, 1));
-            s.Apps.Add(app("dwm", "Desktop Window Manager", "dwm.exe", 0.7, 6, "RTX 5090", 420, 900, 1));
-            s.Apps.Add(app("explorer", "File Explorer", "explorer.exe", 0.4, 0, "", 380, 40, 1));
+            s.Apps.Add(app("chrome", "Chrome", "chrome.exe", 46.2, 3, "Radeon Graphics", 69632, 410, 221, 201, 12.6));
+            s.Apps.Add(app("unrealeditor", "Unreal Editor", "UnrealEditor.exe", 11.8, 97, "RTX 3070", 14336, 6900, 1, 0, 0));
+            s.Apps.Add(app("claude", "Claude", "claude.exe", 3.1, 2, "Radeon Graphics", 2410, 160, 18, 1.2, 0.4));
+            s.Apps.Add(app("svchost", "Windows services", "svchost.exe", 1.9, 0, "", 3150, 0, 96, double.NaN, double.NaN));
+            s.Apps.Add(app("msmpeng", "Microsoft Defender", "MsMpEng.exe", 1.1, 0, "", 610, 0, 1, double.NaN, double.NaN));
+            s.Apps.Add(app("dwm", "Desktop Window Manager", "dwm.exe", 0.7, 6, "RTX 5090", 420, 900, 1, double.NaN, double.NaN));
+            s.Apps.Add(app("explorer", "File Explorer", "explorer.exe", 0.4, 0, "", 380, 40, 1, 0, 0));
             return s;
         }
     }

@@ -33,6 +33,12 @@ namespace TweakBench.Tests
             t.Equal("dcab", Keys(), "zero video memory first when ascending");
             t.Equal("dcab", string.Concat(sort.Sort(apps.Reverse()).Select(a => a.Key)), "stable across sample enumeration changes");
             t.Equal("bacd", string.Concat(apps.Select(a => a.Key)), "sorting leaves the sample untouched");
+            sort.Select(ResourceColumn.Network);
+            apps[0].NetDown = 5; apps[0].NetUp = 1; apps[2].NetDown = 40; apps[2].NetUp = 0; apps[3].NetDown = 0; apps[3].NetUp = 0;
+            t.Equal("cbda", Keys(), "network busiest first, unknown last");
+            sort.Select(ResourceColumn.Network);
+            t.Equal("dbca", Keys(), "network reversed, unknown still last");
+            sort.Select(ResourceColumn.VideoMemory); sort.Select(ResourceColumn.VideoMemory);
             var procs = new[] { new ProcUse { Pid = 8 }, new ProcUse { Pid = 2 }, new ProcUse { Pid = 1, GpuMemory = 9 } };
             t.Check(sort.Sort(procs).Select(p => p.Pid).SequenceEqual(new[] { 2, 8, 1 }), "details use active direction and break ties by numeric process ID");
             var moment = new ResourceSort();
