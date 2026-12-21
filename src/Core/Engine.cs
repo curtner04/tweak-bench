@@ -135,8 +135,10 @@ namespace TweakBench.Core
         /// <summary>True when the tweak has at least one change in the scope.</summary>
         public static bool HasScope(Tweak t, ChangeScope scope) { return t.Changes.Any(c => InScope(c, scope)); }
 
+        public TweakStatus Status(Tweak t) { return Status(t, ChangeScope.All); }
+
         /// <summary>The state of a tweak, judged only on its changes in <paramref name="scope"/> (the others are not read or listed).</summary>
-        public TweakStatus Status(Tweak t, ChangeScope scope = ChangeScope.All)
+        public TweakStatus Status(Tweak t, ChangeScope scope)
         {
             var st = new TweakStatus { Tweak = t };
             if (t.MinBuild > 0 && System.Build < t.MinBuild) { st.State = TweakState.Unavailable; st.Reason = "Needs " + BuildText(t.MinBuild) + (t.MinBuild == 22000 ? "" : " or newer") + "; this PC has build " + System.Build + "."; return st; }
