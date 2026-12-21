@@ -70,6 +70,7 @@ namespace TweakBench.App
                 if (args.Length > 0 && args[0] == "--diagnose") return RunDiagnose(args);
                 if (args.Length > 0 && args[0] == TweakBench.Tools.NetMonitorControl.Argument) return RunNetMonitor();
                 if (args.Length > 0 && args[0] == TweakBench.Tools.ResourceRecorderControl.Argument) return RunResourceRecorder();
+                if (args.Length > 0 && args[0] == TweakBench.Tools.ShareAgentControl.Argument) return RunShareAgent();
                 if (args.Length > 0 && args[0] == "--resource-report") return RunResourceReport(args);
                 if (args.Length > 0 && args[0] == "--network-check") return RunNetworkCheck(args);
                 if (args.Length > 0 && args[0] == "--network-report") return RunNetworkReport(args);
@@ -296,6 +297,13 @@ namespace TweakBench.App
         {
             try { return TweakBench.Tools.ResourceRecorder.Run(Release.Version); }
             catch (Exception ex) { AppLog.Error("Resource recorder stopped", ex); return 1; }
+        }
+
+        /// <summary>--share-agent: answers paired PCs on the local network (no window). It never shows a message: errors go to the log.</summary>
+        static int RunShareAgent()
+        {
+            try { return TweakBench.Tools.ShareAgent.Run(Release.Version); }
+            catch (Exception ex) { AppLog.Error("Sharing stopped", ex); return 1; }
         }
 
         /// <summary>

@@ -95,6 +95,15 @@ namespace TweakBench.Core
             return store;
         }
 
+        /// <summary>Reads history.json without touching it (an unreadable file gives an empty history). For background readers such as the sharing agent.</summary>
+        public static HistoryStore ReadOnly(string filePath)
+        {
+            var store = new HistoryStore(filePath);
+            try { string text = AtomicFile.ReadAllTextOrNull(filePath); if (text != null) store.Data = Parse(text); }
+            catch (Exception) { }
+            return store;
+        }
+
         static HistoryFileData Parse(string text)
         {
             var data = Json.Deserialize<HistoryFileData>(text);

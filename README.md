@@ -53,6 +53,7 @@ for you to install them, so it does not restart for them on its own; install onc
 | Diagnostics | Run diagnostic: graphics card (device status, NVIDIA sensors, driver resets and Xid errors), memory and processor load tests, drive health, battery wear, device problems and stability. Watch while you play: samples an NVIDIA card every second under load |
 | What's using my PC | Right now: apps (their processes added up) by processor, graphics card and memory use, with each card's power, plain findings and an End button. Timeline: an optional background recorder notes card power every second and the busiest apps every 5 seconds, so after a UPS alarm or a freeze you can look back at what ran; kept 30 days by default |
 | GPU power limit | Cap the most power each NVIDIA card may draw (per card or all cards at once, as a share of the default), with live draw, reset to default, and an optional start-up task that sets the limits again after a restart. Needs administrator rights; uses nvidia-smi from the NVIDIA driver |
+| Other PCs | See which settings your other PCs on the same network have and tick yes or no for each one to copy here, then review and apply as usual. PCs pair once with a 6-digit code; a PC can only read another's settings, never change them. Settings that depend on the PC (power plans, hibernate, GPU power limits) are flagged and never ticked for you |
 | History | Every change with its previous values, undo per change or per batch, and saved profiles |
 
 ## Diagnostics
@@ -188,6 +189,19 @@ password-encrypted archive. It does not copy the Windows settings themselves: on
 My setup (automatic) > Review & apply**. Undo of old history entries only works on the PC where they were made. Removed apps,
 installed apps and Windows features are not repeated automatically.
 
+### Copying settings from another PC on the network
+
+**Other PCs** (under Tools) finds Tweak Bench on your other PCs on the same network. On the PC whose settings you want, turn on
+**Let my paired PCs see this PC's settings** and press **Pair a new PC** to show a 6-digit code. On the PC you are setting up, find that
+PC under **On this network**, press **Pair** and type the code. Then **Compare settings** lists every setting that differs, with a tick
+for each: the ones changed with Tweak Bench on the other PC start ticked, Windows' own defaults there and settings that depend on the
+PC itself (power plans, hibernate, USB power saving, GPU scheduling, the print spooler) do not, and GPU power limits are shown but
+never copied. **Review & apply** goes through the usual review, and **Save as profile** keeps the ticked settings as a normal profile.
+
+Sharing runs a small background service (`Tweak Bench.exe --share-agent`, normal rights, starts at sign-in, port 47630 on the local
+network only) that only answers PCs paired with a code, and only says which settings are on; nothing on the network can change a PC.
+It needs a Windows Firewall rule (added when you turn sharing on with administrator rights) and a network set to Private.
+
 ## Safety
 
 - Every change saves the exact previous state first, and a tweak that fails part-way is put back as it was.
@@ -207,6 +221,7 @@ installed apps and Windows features are not repeated automatically.
 | `--network-report [--days N] [--all] [file]` | What the drop monitor recorded, with likely causes; from the latest fresh start unless `--all` |
 | `--network-bufferbloat [file]` / `--network-burst [N] [file]` | The stress tests as text (they send real traffic; exit code 2 on a problem) |
 | `--network-mark ["what changed"] [--at "<date time>"] [--fresh]` | Marks a change for the before-and-after comparison (`--fresh` also starts fresh); lists the marks |
+| `--share-agent` | The background sharing service itself (no window; started by the Other PCs switch and at sign-in) |
 | `--net-monitor` | The background drop monitor itself (no window; started by the Network health switch and at sign-in) |
 | `--no-elevate` | Opens without asking for administrator rights |
 | `--render <folder> [--theme light\|dark]` | Development: renders every page from demo data to PNG files; never touches the PC |
