@@ -6,6 +6,10 @@
 - **History**: when only your own half of a tweak was applied, it can be undone without administrator rights and leaves the system-wide half alone.
 - A change that Windows refused is no longer described as "could not be put back" when nothing had changed. Settings under your account's policies now say that only administrators can change them.
 
+## 1.21.1 - 2026-12-21
+
+- What's using my PC: fixed impossible **VRAM** numbers, such as thousands of GB for a small program that has run for days. Windows' own counter for that (the one Task Manager shows) can keep growing without the memory being in use, so Tweak Bench now also reads what is really on the card and shows the smaller number. The recorder does the same. Impossible numbers in older recordings (over 128 GB) are left out; smaller mistakes in them cannot be told apart from real use.
+
 ## 1.21.0 - 2026-12-21
 
 - What's using my PC: a **Network** column. It shows how much each app downloads and uploads right now, in Mbps with its processes added up; point at a number for each direction. Click the heading to sort by it, **Details** shows it per process, and the line at the top shows what the whole PC downloads and uploads. It needs Windows 11 version 24H2 or later. Windows only tells an administrator about its own services, so those show a dash unless Tweak Bench runs as administrator. Traffic between two programs on this PC counts for both. To make room, the video memory heading now says VRAM.
