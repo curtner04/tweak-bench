@@ -118,7 +118,7 @@ namespace TweakBench.Tests
             t.Check(!script.Contains("/ALLUSERS") && !script.Contains("explorer.exe"), "a per-user update stays per-user");
 
             // Installed for all users: runs elevated, asks the installer for all users, reopens the app through Explorer.
-            string machine = SelfUpdate.BuildScript(4321, @"C:\Users\Meghan\AppData\Local\Temp\Tweak Bench update\TB-Setup-1.11.0.exe",
+            string machine = SelfUpdate.BuildScript(4321, @"C:\Users\Sam\AppData\Local\Temp\Tweak Bench update\TB-Setup-1.11.0.exe",
                 @"C:\Program Files\Tweak Bench\Tweak Bench.exe", offer, @"C:\logs\update-result.txt", @"C:\logs\update-install.log", true);
             t.Check(!machine.Contains("IsInRole"), "an all-users update may run elevated");
             t.Check(machine.Contains("/ALLUSERS /LOG="), "the installer is asked for the all-users install");
