@@ -605,13 +605,27 @@ namespace TweakBench.Tools
         /// <summary>Starts listening (TCP, and UDP discovery on the same port when <paramref name="discovery"/>). Port 0 = any free port.</summary>
         public void Start(IPAddress address, int port, bool discovery)
         {
-            tcp = new TcpListener(address, port);
-            tcp.Start(16);
-            Port = ((IPEndPoint)tcp.LocalEndpoint).Port;
-            new Thread(AcceptLoop) { IsBackground = true, Name = "Share TCP" }.Start();
-            if (discovery)
+            // With any free port (tests), the TCP port picked may be reserved for UDP (Windows excluded port ranges): try another one.
+            for (int attempt = 0; ; attempt++)
             {
-                udp = new UdpClient(new IPEndPoint(address, Port));
+                tcp = new TcpListener(address, port);
+                tcp.Start(16);
+                Port = ((IPEndPoint)tcp.LocalEndpoint).Port;
+                if (!discovery) break;
+                try
+                {
+                    udp = new UdpClient(new IPEndPoint(address, Port));
+                    break;
+                }
+                catch (SocketException)
+                {
+                    tcp.Stop();
+                    if (port != 0 || attempt >= 20) throw;
+                }
+            }
+            new Thread(AcceptLoop) { IsBackground = true, Name = "Share TCP" }.Start();
+            if (udp != null)
+            {
                 ShareDiscovery.IgnoreResets(udp);
                 new Thread(UdpLoop) { IsBackground = true, Name = "Share UDP" }.Start();
             }
