@@ -348,6 +348,7 @@ namespace TweakBench.Core
             if (!IsThisPc(batch)) return "Made on " + batch.Machine + ". Undo is only possible on that PC.";
             Tweak t = find(entry.TweakId);
             if (t == null) return "This version of Tweak Bench no longer has that tweak.";
+            if (!string.IsNullOrEmpty(WrongUserReason) && ChangesCurrentUser(t)) return WrongUserReason;
             if (t.NeedsAdmin && !System.IsElevated) return "Needs administrator rights.";
             return null;
         }

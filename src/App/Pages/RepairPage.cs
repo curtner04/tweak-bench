@@ -154,7 +154,7 @@ namespace TweakBench.App
             if (run.Running) return;
             if (Ctx.IsDemo) { DemoRun(task); return; }
             if (task.Long && LiveRun.Refuse(Ctx)) return;
-            if (!string.IsNullOrEmpty(task.Confirm) && task.Kind != RepairKind.ClearTemp)
+            if (!string.IsNullOrEmpty(task.Confirm))
                 if (!Ui.Confirm(Ctx.Window, task.Confirm, task.Title)) return;
             resultHost.Children.Clear();
             switch (task.Kind)
@@ -165,7 +165,7 @@ namespace TweakBench.App
                 case RepairKind.ResetWindowsUpdate: RunResetWindowsUpdate(task); break;
                 case RepairKind.ResetNetwork: RunResetNetwork(task); break;
                 case RepairKind.FlushDns: RunFlushDns(task); break;
-                case RepairKind.ClearTemp: RunClearTemp(task); break;
+                case RepairKind.ReviewTemp: Ctx.Navigate("storage"); break;
                 case RepairKind.RestorePoint: RunRestorePoint(task); break;
                 case RepairKind.RestartExplorer: RunRestartExplorer(task); break;
                 case RepairKind.OpenWindowsUpdate:
@@ -269,39 +269,6 @@ namespace TweakBench.App
             {
                 ToolsUi.ShowNote(resultHost, summary, exit == 0 ? "Good" : "Warn");
                 Ctx.SetStatus(summary, exit != 0);
-            });
-        }
-
-        void RunClearTemp(RepairTask task)
-        {
-            var folders = RepairTools.TempFolders();
-            DateTime now = DateTime.UtcNow;
-            TempCleanResult found = null;
-            bool stopped = false;
-            if (folders.Count == 0) { ToolsUi.ShowNote(resultHost, "Tweak Bench found no standard Temp folder it can safely clear on this PC.", "Info"); return; }
-            run.Start("Checking temporary files", (log, ct) =>
-            {
-                foreach (string f in folders) log("Looking in " + f + " (files older than " + (RepairTools.IsWindowsTemp(f) ? "7 days" : "24 hours") + ")");
-                found = RepairTools.CleanTempFolders(folders, now, false, ct);
-                stopped = ct.IsCancellationRequested;
-                return stopped ? "Stopped. Nothing was deleted." : "Found " + RepairTools.DescribeTemp(found, false);
-            }, summary =>
-            {
-                if (stopped) { ToolsUi.ShowNote(resultHost, "Stopped. Nothing was deleted.", "Info"); return; }
-                if (found == null || found.Files == 0) { ToolsUi.ShowNote(resultHost, "Nothing to clear: there are no temporary files old enough (24 hours in your Temp folder, 7 days in C:\\Windows\\Temp).", "Info"); return; }
-                string message = "Clear " + Cmd.Plural(found.Files, "temporary file", "temporary files") + " (" + Cmd.FormatSize(found.Bytes) + ") older than 24 hours (7 days in C:\\Windows\\Temp)?\n\n"
-                    + ToolsUi.BulletList(folders) + "\nFiles in use are skipped. Newer files and everything outside these folders stay untouched.";
-                if (!Ui.Confirm(Ctx.Window, message, task.Title)) { ToolsUi.ShowNote(resultHost, "Nothing was deleted.", "Info"); return; }
-                TempCleanResult cleaned = null;
-                run.Start(task.Title, (log, ct) =>
-                {
-                    cleaned = RepairTools.CleanTempFolders(folders, DateTime.UtcNow, true, ct);
-                    return ct.IsCancellationRequested ? "Stopped. " + RepairTools.DescribeTemp(cleaned, true) : RepairTools.DescribeTemp(cleaned, true);
-                }, result =>
-                {
-                    ToolsUi.ShowNote(resultHost, result, "Good");
-                    Ctx.SetStatus(result);
-                });
             });
         }
 

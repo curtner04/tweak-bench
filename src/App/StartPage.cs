@@ -43,7 +43,7 @@ namespace TweakBench.App
 
         public override string Id { get { return "home"; } }
         public override string Title { get { return "Start here"; } }
-        public override string Subtitle { get { return "Windows settings in plain English: see what is on, choose, review, apply, and undo any time."; } }
+        public override string Subtitle { get { return "See your current Windows settings and review each tweak before you apply it."; } }
         public override string Glyph { get { return Icons.Home; } }
 
         protected override FrameworkElement Build()
@@ -73,9 +73,9 @@ namespace TweakBench.App
             var grid = new Grid();
             string[][] steps =
             {
-                new[] { "1", "See what is set", "Every tweak shows whether it is on or off right now. Tweak Bench reads it from this PC, so nothing is a guess." },
-                new[] { "2", "Flip the switches", "Choose what you want. Nothing changes yet: your choices wait in a bar at the bottom of the window." },
-                new[] { "3", "Review and apply", "Check the exact list, apply it, and undo any change later from History. Tweak Bench never restarts your PC." },
+                new[] { "1", "Check your settings", "Look for the current state and the risk label on each tweak. Open What it changes for the details." },
+                new[] { "2", "Choose your tweaks", "Flip a switch to add a tweak to the review bar. You can change your mind before applying it." },
+                new[] { "3", "Review and apply", "Review the list first. History can undo recorded tweaks. It cannot restore removed apps or deleted files." },
             };
             for (int i = 0; i < steps.Length; i++)
             {
@@ -96,6 +96,10 @@ namespace TweakBench.App
                 grid.Children.Add(card);
             }
             wrap.Children.Add(grid);
+            var help = Ui.Button("Safety, privacy and support", () => SupportDialog.Show(Ctx), "Link");
+            help.HorizontalAlignment = HorizontalAlignment.Left;
+            help.Margin = new Thickness(-2, -6, 0, 4);
+            wrap.Children.Add(help);
             return wrap;
         }
 
@@ -113,7 +117,7 @@ namespace TweakBench.App
         {
             noRestart = Catalog.Find(NoRestartId);
             var wrap = new StackPanel();
-            wrap.Children.Add(SectionTitle("The one most people come for", null));
+            wrap.Children.Add(SectionTitle("Choose when Windows installs updates", null));
 
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -359,7 +363,7 @@ namespace TweakBench.App
             restorePointButton.Margin = new Thickness(0, 0, 10, 8);
             Button explorer = Ui.IconButton(Icons.Refresh, "Restart File Explorer", RestartExplorer, "Ghost", "Reloads the taskbar and folder windows. Your programs keep running.");
             explorer.Margin = new Thickness(0, 0, 10, 8);
-            Button history = Ui.IconButton(Icons.History, "Open History", () => Ctx.Navigate("history"), "Ghost", "See every change Tweak Bench made, and undo any of them.");
+            Button history = Ui.IconButton(Icons.History, "Open History", () => Ctx.Navigate("history"), "Ghost", "Review recorded tweaks and restore their previous values.");
             history.Margin = new Thickness(0, 0, 0, 8);
             row.Children.Add(restorePointButton);
             row.Children.Add(explorer);

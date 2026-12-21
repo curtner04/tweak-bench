@@ -102,8 +102,29 @@ namespace TweakBench.Tests
             t.Equal(840.0, d.Height, "default height");
             t.Equal("home", d.LastPage, "default page");
             t.Equal("auto", d.Theme, "default theme");
-            t.Check(d.RestorePointFirst && d.AskForAdmin && !d.ShowAdvanced, "default switches");
+            t.Check(d.RestorePointFirst && !d.AskForAdmin && !d.ShowAdvanced, "new profiles start without a request for administrator rights");
+            t.Check(!d.MinimizeToTrayOnClose, "X closes Tweak Bench by default");
             t.Check(!File.Exists(file), "loading does not create the file");
+
+            string legacy = Path.Combine(dir, "legacy.json");
+            File.WriteAllText(legacy, "{\"Schema\":1,\"Theme\":\"dark\",\"CheckForUpdates\":false,\"PendingOn\":[\"example\"]}");
+            var previous = AppSettings.Load(legacy);
+            t.Check(previous.AskForAdmin, "legacy profiles that omit AskForAdmin preserve the previous startup behavior");
+            string elevated = Path.Combine(dir, "elevated.json");
+            File.WriteAllText(elevated, "{\"Schema\":1,\"AskForAdmin\":true}");
+            t.Check(AppSettings.Load(elevated).AskForAdmin, "upgrading preserves an explicit request for elevation");
+            d.Save(elevated);
+            t.Check(!AppSettings.Load(elevated).AskForAdmin, "a new profile keeps standard startup after saving");
+            t.Check(!previous.MinimizeToTrayOnClose, "settings saved before the tray option keep X closing the app");
+            previous.MinimizeToTrayOnClose = true;
+            previous.Save(legacy);
+            var tray = AppSettings.Load(legacy);
+            t.Check(tray.MinimizeToTrayOnClose, "minimize to tray survives a restart");
+            t.Check(tray.Theme == "dark" && !tray.CheckForUpdates && tray.PendingOn.SequenceEqual(new[] { "example" }),
+                "changing the close action preserves other preferences and pending tweaks");
+            tray.MinimizeToTrayOnClose = false;
+            tray.Save(legacy);
+            t.Check(!AppSettings.Load(legacy).MinimizeToTrayOnClose, "switching back to closing the app persists");
 
             var s = new AppSettings { Width = 100, Height = 99999, Theme = "neon", LastPage = "  ", PendingOn = new List<string> { "a", "", "a", " ", "b" }, PendingOff = null };
             s.Save(file);

@@ -15,7 +15,7 @@ This file is a development guide; it is not shipped.
 | A wall of terse checkboxes | One card per tweak: plain-English title, one-sentence summary, a "why" line, risk badge |
 | No idea what is already set | Live status on every card ("On", "Off", "Partly on", "Not available here") read from the PC |
 | "Run Tweaks" vs "Undo Selected" is confusing | Flip switches to say what you want, then **Review & apply** shows exactly what will change |
-| Undo restores generic defaults | Every change saves the exact previous values; **History** undoes any single change or whole batch |
+| Undo restores generic defaults | **History** restores recorded values for eligible tweaks individually or by batch. Undo can overwrite newer changes. |
 | Unclear what needs admin / restart | Shield marker for admin-only tweaks; "takes effect after…" note; Tweak Bench never restarts the PC |
 | Technical details hidden or missing | "What it changes" expander lists every registry value / service / task with its current value |
 
@@ -34,6 +34,10 @@ This file is a development guide; it is not shipped.
    put it in your own file (extension methods, partial classes) and mention it in your final report.
 6. C# style: `-langversion:latest` is fine, but keep it plain: no `dynamic` outside `RealSystem`, no reflection tricks. Messages to the
    user are short, plain English, no jargon in titles. Never use "simply"/"just".
+
+## Storage Lens
+
+The `storage` page lives in `src\App\Pages\Storage{Page,Views,Actions}.cs` with the Lens row templates in MainWindow.xaml. `src\Tools\Lens*.cs` contains the scanner, review rules, evidence readers, drive and app inventory and cleanup backend. The scanner and evidence readers never authorize deletion. Do not restore the old age-only Temp remover. Preview is a single-use list of individual files. There is no persisted deletion queue or history undo for permanent removal. The independent desktop Storage Lens project stays separate.
 
 ## Architecture
 
@@ -220,6 +224,12 @@ Behaviour:
 - **Export / import configuration**: confirm that Tweak Bench will close, save, start
   `ConfigurationTransfer.Start(ConfigurationTransfer.Find(appFolder, true), appFolder, Paths.Data, true)`, close.
 - **Changelog** window shows `AppShared.ReleaseNotes.Read()` with the version in the title.
+- Missing or unreadable settings use `AppSettings.NewProfile()` without an elevation request. Existing files retain their
+  choice. A legacy file missing the field keeps the earlier default. The banner permits a later switch to administrator.
+- **Safety, privacy and support** in the menu and Start page offers a local preview and copy only. Its typed summary
+  permits the app version, installation type, Windows build and current access level. Keep personal data and logs out.
+- **History → Save snapshot…** reads current catalog states into a new file only. This is a comparison artifact,
+  with no import function, automatic submission, raw setting values, system names or pending choices.
 - Staged selections (`Settings.PendingOn/PendingOff/PendingInstall/PendingRemove`) are restored after Restart / elevation.
 - After every batch and every undo call `AutoProfile.Update(ctx.Engine, ctx.Profiles)`, so a restored configuration on a new PC
   has "My setup (automatic)" ready to review & apply (Windows settings themselves are not copied by Export / import).
@@ -238,7 +248,7 @@ Behaviour:
   .NET 3.5, Telnet client, SMB 1.0 (recommend off), legacy Media Player, NFS client, PowerShell 2.0 (recommend off)…) with state and
   enable/disable via DISM `/norestart`. Exit code 3010 = done, restart needed. Never restart.
 - **Repair & tools** (`RepairPage`): System File Checker, DISM RestoreHealth, component store cleanup, reset Windows Update
-  components, reset network stack, flush DNS, clear temporary files (with size), create restore point, restart Explorer, open
+  components, reset network stack, flush DNS, review temporary files in Storage Lens, create restore point, restart Explorer, open
   Windows Update settings; a grid of classic Control Panel tools (Control Panel, Network Connections, Power Options, Sound, System
   Properties, Programs and Features, Device Manager, Disk Management, Services, Event Viewer, Task Scheduler, Registry Editor,
   User Accounts (netplwiz), Environment Variables, …). Long tools stream into an `OutputConsole` with a Stop button. Confirm
@@ -438,14 +448,14 @@ No Windows setting or API positions toast pop-ups, so a separate helper moves th
 
 - Installed copies only: the exe's folder must equal InstallLocation in the Inno uninstall key
   `{D6E52E38-BF97-4330-94EE-82B154EEA445}_is1` (HKCU, then HKLM). Build folders such as C:\dev\Windows never check or update.
-- Check: on open (setting `CheckForUpdates`, default on), one HEAD request without redirects to
-  `tweak-bench-downloads/releases/latest/download/TB-Setup.exe`; the redirect names the tag (`tweak-bench-X.Y.Z-<hash>`). No API,
-  no rate limit, failures only go to the log.
-- Update now: refuses while busy; downloads to %TEMP%\Tweak Bench update (must be an MZ file over 256 KB), stops the network
-  monitor (no window, so Restart Manager cannot close it; the new version restarts it), saves like Restart, starts a hidden
-  PowerShell finisher and closes. The finisher waits for the old process, runs the installer with
-  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS /LOG=...`, writes `version|exit code` to logs\update-result.txt
-  and opens Tweak Bench again. The next start reports the result in the status line.
+- On open, `CheckForUpdates` (default on) reads the public TB publisher record from the fixed raw GitHub URL. Require
+  schema 1, app TB, matching version and hash in the immutable release URL, full SHA-256 and expected byte count.
+  No files download from the release until Update now. This integrity check trusts the publishing account.
+- Reject conflicting work before and after downloading. Require the precise byte length, executable header and SHA-256
+  before asking recorders to stop. On handoff failure, restore configured monitors and keep the app open.
+- After saving pending choices, invoke a hidden standard-rights PowerShell finisher in memory. Wait for the old process,
+  recheck the installer under a read lock, run it with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS /LOG=...`,
+  write `version|exit code` to logs\update-result.txt and reopen Tweak Bench. The next start reports the result.
 - Development never runs an installer (hard rule 2): tests cover the version parsing, folder match, download check, script and
   result text only.
 

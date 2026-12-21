@@ -543,7 +543,17 @@ namespace TweakBench.Tests
             t.Check(!sys.KeyExists(Hive.User, TestKit.Key), "nothing was written to the current user's hive");
             t.Check(r.Items[1].Ok && !r.Items[1].Skipped, "a system-wide tweak still applies");
             engine.WrongUserReason = null;
-            t.Check(TestKit.On(engine, user).Items[0].Ok, "once cleared the tweak applies");
+            var accepted = TestKit.On(engine, user);
+            t.Check(accepted.Items[0].Ok, "once cleared the tweak applies");
+            var entry = accepted.Batch.Entries[0];
+            engine.WrongUserReason = "Running as a different account.";
+            t.Equal(engine.WrongUserReason, engine.CannotUndo(accepted.Batch, entry), "wrong account blocks per-user undo");
+            var skipped = engine.UndoBatch(accepted.Batch);
+            t.Check(skipped.Count == 1 && skipped[0].Skipped && !skipped[0].Ok, "batch undo respects account check");
+            t.Check(entry.UndoneUtc == null && engine.Status(user).State == TweakState.On, "wrong account leaves value and history intact");
+            t.Check(engine.Undo(r.Batch, r.Batch.Entries[0]).Ok, "machine-only undo is still allowed by the engine");
+            engine.WrongUserReason = null;
+            t.Check(engine.Undo(accepted.Batch, entry).Ok, "original account can still undo");
         }
 
         static void HistorySaveFailure(T t)
@@ -856,7 +866,13 @@ namespace TweakBench.Tests
             t.Check(ok.Commands.Count == 1 && ok.Commands[0].Contains("powershell"), "restore point runs PowerShell through sys.Run");
             var recent = new MemorySystem { RunHandler = (f, a) => new ProcessResult { ExitCode = 0, Output = "TB-WARNING: A restore point was already created within the past 1440 minutes." } };
             RestorePointResult rr = RestorePoint.Create(recent, "x");
-            t.Check(rr.Ok && rr.Message.Contains("24 hours"), "the once-a-day warning counts as protected");
+            t.Check(!rr.Ok && rr.Message.Contains("24 hours"), "the cooldown does not confirm a new restore point");
+            var warning = new MemorySystem { RunHandler = (f, a) => new ProcessResult { ExitCode = 0, Output = "TB-WARNING: Try later." } };
+            t.Check(!RestorePoint.Create(warning, "x").Ok, "an unfamiliar warning also needs review");
+            var failed = new MemorySystem { RunHandler = (f, a) => new ProcessResult { ExitCode = 1, Error = "Error 1440." } };
+            t.Check(!RestorePoint.Create(failed, "x").Ok, "nonzero 1440 exit is never success");
+            var err = new MemorySystem { RunHandler = (f, a) => new ProcessResult { ExitCode = 0, Error = "Checkpoint-Computer failed." } };
+            t.Check(!RestorePoint.Create(err, "x").Ok, "stderr takes precedence over a zero exit code");
             var off = new MemorySystem { RunHandler = (f, a) => new ProcessResult { ExitCode = 1, Error = "Checkpoint-Computer : System Restore is disabled." } };
             RestorePointResult offResult = RestorePoint.Create(off, "x");
             t.Check(!offResult.Ok && offResult.Message.Contains("SystemPropertiesProtection.exe"), "System Protection off explains how to turn it on");

@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -23,6 +24,7 @@ namespace TweakBench.App
     {
         static readonly string[] RangeNames = { "Last 15 minutes", "Last hour", "Last 6 hours", "Last 24 hours", "Last 7 days" };
         static readonly TimeSpan[] RangeLengths = { TimeSpan.FromMinutes(15), TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(24), TimeSpan.FromDays(7) };
+        static readonly string[] ColumnNames = { "App", "Processor", "Graphics", "Memory", "Video memory" };
         const int MaxBuckets = 240;
 
         bool timelineTab;
@@ -35,6 +37,7 @@ namespace TweakBench.App
         ResourceSample sample;
         bool sampling, paused;
         readonly StackPanel summary = new StackPanel(), findings = new StackPanel(), rows = new StackPanel();
+        readonly ResourceSort liveSort = new ResourceSort(ResourceColumn.Processor);
         ComboBox sortBox;
         CheckBox allBox;
         Button pauseButton;
@@ -54,6 +57,7 @@ namespace TweakBench.App
         List<ResourceRecord> records = new List<ResourceRecord>();
         List<ResourceBucket> buckets = new List<ResourceBucket>();
         ResourceChart chart;
+        readonly ResourceSort momentSort = new ResourceSort();
         readonly StackPanel chartHost = new StackPanel(), detailHost = new StackPanel(), peakHost = new StackPanel();
         DateTime loadedAt = DateTime.MinValue;
 
@@ -148,19 +152,18 @@ namespace TweakBench.App
 
         void BuildNow()
         {
-            sortBox = new ComboBox { Width = 170, ToolTip = "What to list the apps by" };
-            sortBox.Items.Add("Sort by processor"); sortBox.Items.Add("Sort by graphics"); sortBox.Items.Add("Sort by memory");
-            sortBox.SelectedIndex = 0;
-            sortBox.SelectionChanged += (s, e) => RenderNow();
-            allBox = new CheckBox { Content = "Show every app", VerticalAlignment = VerticalAlignment.Center, ToolTip = "Otherwise the 25 busiest are listed" };
-            allBox.Click += (s, e) => RenderNow();
+            sortBox = new ComboBox { Width = 202, ToolTip = "Choose a column or click its heading. Click the heading again to reverse the order." };
+            AutomationProperties.SetName(sortBox, "Sort apps by");
+            allBox = new CheckBox { Content = "Show every app", VerticalAlignment = VerticalAlignment.Center, ToolTip = "Otherwise the first 25 apps in the current order are listed" };
+            allBox.Click += (s, e) => RenderRows();
             pauseButton = Ui.IconButton("", "Pause", TogglePause, "Ghost", "Stop updating the list every 2 seconds, so it holds still while you read it");
             var copy = Ui.IconButton("", "Copy", CopyNow, "Ghost", "Copy the list as text");
             nowHost.Children.Add(ToolsUi.Toolbar(sortBox, allBox, pauseButton, copy));
             var head = Ui.Card(Ui.Stack(8, summary, findings));
             head.Margin = new Thickness(0, 0, 0, 14);
             nowHost.Children.Add(head);
-            nowHost.Children.Add(Ui.Card(rows));
+            // Keep the focused header button in the visual tree across two-second sample updates.
+            nowHost.Children.Add(Ui.Card(Ui.Stack(0, HeaderRow(liveSort, RenderRows, sortBox), rows)));
             var foot = Ui.Para("Processor is a share of the whole processor (all cores), as in Task Manager. Graphics is the busiest part of the busiest card the app uses. Memory is what the app keeps for itself (Task Manager's Memory column). Ending an app closes all of its processes at once, and anything unsaved in it is lost. Tweak Bench does not offer to end parts of Windows.", "Muted", 12);
             foot.Margin = new Thickness(0, 10, 0, 0);
             nowHost.Children.Add(foot);
@@ -208,17 +211,6 @@ namespace TweakBench.App
             });
         }
 
-        IEnumerable<AppUse> Sorted()
-        {
-            if (sample == null) return Enumerable.Empty<AppUse>();
-            switch (sortBox.SelectedIndex)
-            {
-                case 1: return sample.Apps.OrderByDescending(a => a.Gpu).ThenByDescending(a => a.GpuMemory).ThenByDescending(a => a.Cpu);
-                case 2: return sample.Apps.OrderByDescending(a => a.Memory).ThenByDescending(a => a.Cpu);
-                default: return sample.Apps.OrderByDescending(a => a.Cpu).ThenByDescending(a => a.Gpu).ThenByDescending(a => a.Memory);
-            }
-        }
-
         void RenderNow()
         {
             if (sample == null) return;
@@ -245,9 +237,14 @@ namespace TweakBench.App
                 findings.Children.Add(Ui.Note(f.Text, kind));
             }
 
+            RenderRows();
+        }
+
+        void RenderRows()
+        {
+            if (sample == null) return;
             rows.Children.Clear();
-            rows.Children.Add(HeaderRow());
-            var list = Sorted().ToList();
+            var list = liveSort.Sort(sample.Apps).ToList();
             int shown = 0;
             foreach (var a in list)
             {
@@ -255,14 +252,19 @@ namespace TweakBench.App
                 rows.Children.Add(AppRow(a));
                 shown++;
             }
-            if (shown < list.Count) rows.Children.Add(Ui.Text((list.Count - shown).ToString("N0", CultureInfo.CurrentCulture) + " smaller apps are not listed. Tick Show every app to see them.", "Muted", false, 12));
+            if (shown < list.Count) rows.Children.Add(Ui.Text("Showing the first 25 of " + list.Count.ToString("N0", CultureInfo.CurrentCulture) + " apps in this order. Tick Show every app to see them all.", "Muted", false, 12));
         }
 
-        static Grid Columns()
+        static Grid Columns(bool actions = true)
         {
             var g = new Grid();
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 180 });
-            foreach (double w in new double[] { 84, 150, 92, 92, 170 }) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(w) });
+            // Let names and GPU labels share spare space so the actions still fit at minimum window width.
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 90, MaxWidth = 150 });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(84) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(98) });
+            if (actions) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(124) });
             return g;
         }
 
@@ -282,16 +284,62 @@ namespace TweakBench.App
             return t;
         }
 
-        FrameworkElement HeaderRow()
+        static TextBlock GraphicsCell(double usage, string card)
         {
-            var g = Columns();
-            g.Margin = new Thickness(0, 0, 0, 6);
-            Put(g, Ui.Text("App", "Muted", true, 12), 0);
-            Put(g, Cell("Processor", "Muted"), 1);
-            Put(g, Cell("Graphics", "Muted"), 2);
-            Put(g, Cell("Memory", "Muted"), 3);
-            Put(g, Cell("Video mem.", "Muted"), 4);
-            foreach (TextBlock t in g.Children.OfType<TextBlock>()) t.FontSize = 12;
+            var text = Cell(usage >= 0.5 ? ResourceTimeline.Pct(usage) + (card.Length > 0 ? " " + card : "") : "", Heat(usage, 80, 101));
+            text.TextWrapping = TextWrapping.Wrap;
+            text.TextAlignment = TextAlignment.Right;
+            return text;
+        }
+
+        static Grid HeaderRow(ResourceSort sort, Action render, ComboBox fallback = null)
+        {
+            var g = Columns(fallback != null);
+            g.Margin = new Thickness(2, 0, 2, 4);
+            void Sync()
+            {
+                string arrow = sort.Descending ? "↓" : "↑";
+                string direction = sort.Descending ? "descending" : "ascending";
+                foreach (Button button in g.Children)
+                {
+                    int i = Grid.GetColumn(button);
+                    var column = (ResourceColumn)i;
+                    bool active = sort.Column == column;
+                    string caption = column == ResourceColumn.VideoMemory ? "Video mem." : ColumnNames[i];
+                    string label = "Sort by " + ColumnNames[i].ToLowerInvariant();
+                    button.Content = !active ? caption : column == ResourceColumn.App ? caption + " " + arrow : arrow + " " + caption;
+                    Ui.Ref(button, Control.BackgroundProperty, active ? "Selected" : "Card2");
+                    Ui.Ref(button, Control.ForegroundProperty, active ? "AccentText" : "Text");
+                    button.ToolTip = active ? "Sorted " + direction + ". Click to reverse the order." : label;
+                    AutomationProperties.SetName(button, label + (active ? ", currently " + direction : ""));
+                    if (fallback != null) ((ComboBoxItem)fallback.Items[i]).Content = label + (active ? " " + arrow : "");
+                }
+                if (fallback != null) fallback.SelectedIndex = (int)sort.Column.Value;
+            }
+            void Select(ResourceColumn column)
+            {
+                sort.Select(column);
+                Sync();
+                render();
+            }
+            for (int i = 0; i < ColumnNames.Length; i++)
+            {
+                var column = (ResourceColumn)i;
+                var button = Ui.Button(null, () => Select(column));
+                button.HorizontalContentAlignment = column == ResourceColumn.App ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                button.FontSize = 12;
+                button.FontWeight = FontWeights.SemiBold;
+                button.Padding = new Thickness(column == ResourceColumn.App ? 6 : 1, 5, 7, 5);
+                button.Margin = new Thickness(0, 0, 4, 0);
+                Put(g, button, i);
+                if (fallback != null) fallback.Items.Add(new ComboBoxItem());
+            }
+            Sync();
+            if (fallback != null) fallback.SelectionChanged += (s, e) =>
+            {
+                var column = (ResourceColumn)fallback.SelectedIndex;
+                if (fallback.SelectedIndex >= 0 && column != sort.Column) Select(column);
+            };
             return g;
         }
 
@@ -300,17 +348,17 @@ namespace TweakBench.App
         FrameworkElement AppRow(AppUse a)
         {
             var g = Columns();
-            var name = new StackPanel();
-            name.Children.Add(Ui.Text(a.Name, "Text", true, 13));
+            var name = new StackPanel { ToolTip = a.Name + " (" + a.Image + ")" };
+            name.Children.Add(Ui.Text(a.Name, "Text", true, 13, true));
             name.Children.Add(Ui.Text(a.Image + (a.Processes > 1 ? " · " + a.Processes.ToString("N0", CultureInfo.CurrentCulture) + " processes" : ""), "Muted", false, 11));
             Put(g, name, 0);
             Put(g, Cell(sample.HasCpu ? ResourceTimeline.Pct(a.Cpu) : "…", Heat(a.Cpu, 25, 50), a.Cpu >= 25), 1);
-            Put(g, Cell(a.Gpu >= 0.5 ? ResourceTimeline.Pct(a.Gpu) + (a.GpuCard.Length > 0 ? " " + a.GpuCard : "") : "", Heat(a.Gpu, 80, 101)), 2);
+            Put(g, GraphicsCell(a.Gpu, a.GpuCard), 2);
             Put(g, Cell(ResourceTimeline.Gb(a.Memory >> 20), Heat(a.Memory >> 20, 16384, 49152)), 3);
             Put(g, Cell(a.GpuMemory >= 1 << 20 ? ResourceTimeline.Gb(a.GpuMemory >> 20) : ""), 4);
 
             bool open = expanded.Contains(a.Key);
-            var details = Ui.Button(open ? "Hide" : "Details", () => { if (!expanded.Remove(a.Key)) expanded.Add(a.Key); RenderNow(); }, "Link", "List this app's processes");
+            var details = Ui.Button(open ? "Hide" : "Details", () => { if (!expanded.Remove(a.Key)) expanded.Add(a.Key); RenderRows(); }, "Link", "List this app's processes");
             string why = ResourceNames.CannotEnd(a.Key, a.Procs.Any(p => p.Pid == Process.GetCurrentProcess().Id) || a.Key == "tweak bench");
             var end = Ui.Button("End", () => EndApp(a), "Danger", why ?? "Close every process of " + a.Name + " now (unsaved work in it is lost)");
             end.IsEnabled = why == null && !Ctx.IsDemo;
@@ -323,11 +371,14 @@ namespace TweakBench.App
             panel.Children.Add(g);
             if (open)
             {
-                var list = new StackPanel { Margin = new Thickness(14, 6, 0, 2) };
-                foreach (var p in a.Procs.Take(40))
+                var list = new StackPanel { Margin = new Thickness(0, 6, 0, 2) };
+                foreach (var p in liveSort.Sort(a.Procs).Take(40))
                 {
                     var pg = Columns();
-                    Put(pg, Ui.Text(p.Image + "  (process " + p.Pid.ToString(CultureInfo.InvariantCulture) + ")", "Muted", false, 12), 0);
+                    var process = Ui.Text(p.Image + "  (process " + p.Pid.ToString(CultureInfo.InvariantCulture) + ")", "Muted", false, 12);
+                    process.Margin = new Thickness(14, 0, 0, 0);
+                    process.ToolTip = process.Text;
+                    Put(pg, process, 0);
                     Put(pg, Cell(ResourceTimeline.Pct(p.Cpu), "Muted"), 1);
                     Put(pg, Cell(p.Gpu >= 0.5 ? ResourceTimeline.Pct(p.Gpu) : "", "Muted"), 2);
                     Put(pg, Cell(ResourceTimeline.Gb(p.Memory >> 20), "Muted"), 3);
@@ -378,7 +429,7 @@ namespace TweakBench.App
             foreach (var g in sample.Gpus) lines.Add(g.Short + ": " + (double.IsNaN(g.Watts) ? "" : ResourceTimeline.W(g.Watts) + ", ") + "load " + (double.IsNaN(g.Util) ? "?" : ResourceTimeline.Pct(g.Util)));
             foreach (var f in ResourceAdvice.Now(sample)) lines.Add(f.Text);
             lines.Add("");
-            foreach (var a in Sorted().Take(40))
+            foreach (var a in liveSort.Sort(sample.Apps).Take(40))
                 lines.Add(a.Name + " (" + a.Image + ", " + a.Processes + (a.Processes == 1 ? " process" : " processes") + "): processor " + ResourceTimeline.Pct(a.Cpu)
                     + (a.Gpu >= 0.5 ? ", graphics " + ResourceTimeline.Pct(a.Gpu) + (a.GpuCard.Length > 0 ? " on " + a.GpuCard : "") : "") + ", memory " + ResourceTimeline.Gb(a.Memory >> 20)
                     + (a.GpuMemory >= 1 << 20 ? ", video memory " + ResourceTimeline.Gb(a.GpuMemory >> 20) : ""));
@@ -633,33 +684,35 @@ namespace TweakBench.App
             var lines = ResourceTimeline.Describe(r);
             panel.Children.Add(Ui.Text(lines[1], "Text", true, 13, true));
             foreach (string l in lines.Skip(2).TakeWhile(l => !l.StartsWith("   ", StringComparison.Ordinal))) panel.Children.Add(Ui.Text(l, "Text", false, 13, true));
-            var g = Columns();
-            g.Margin = new Thickness(0, 10, 0, 4);
-            Put(g, Ui.Text("App", "Muted", true, 12), 0);
-            Put(g, Cell("Processor", "Muted"), 1);
-            Put(g, Cell("Graphics", "Muted"), 2);
-            Put(g, Cell("Memory", "Muted"), 3);
-            Put(g, Cell("Video mem.", "Muted"), 4);
-            foreach (TextBlock t in g.Children.OfType<TextBlock>()) t.FontSize = 12;
-            panel.Children.Add(g);
-            foreach (var a in r.Apps.OrderByDescending(a => Math.Max(a.Cpu * 2, Math.Max(a.Gpu, a.MemMb / 1024.0))))
+            var apps = new StackPanel();
+            var headings = HeaderRow(momentSort, () => RenderMomentApps(apps, r));
+            headings.Margin = new Thickness(2, 10, 2, 4);
+            panel.Children.Add(headings);
+            panel.Children.Add(apps);
+            RenderMomentApps(apps, r);
+            string blurb = "The apps that used the most processor, graphics or memory at this moment (smaller ones are only in the totals)."
+                + (b != null && b.Count > 1 ? " This bar covers " + b.Count + " readings from " + b.Start.ToString("T", CultureInfo.CurrentCulture) + " to " + b.End.ToString("T", CultureInfo.CurrentCulture) + "; this is the one with the highest card power." : "");
+            detailHost.Children.Add(ToolsUi.GroupCard("At " + ResourceTimeline.When(r.Time, "ddd d MMM"), blurb, new UIElement[] { panel }));
+        }
+
+        void RenderMomentApps(StackPanel panel, ResourceRecord r)
+        {
+            panel.Children.Clear();
+            foreach (var a in momentSort.Sort(r.Apps))
             {
-                var row = Columns();
+                var row = Columns(false);
                 var name = new StackPanel();
-                name.Children.Add(Ui.Text(a.Name, "Text", true, 13));
+                name.Children.Add(Ui.Text(a.Name, "Text", true, 13, true));
                 name.Children.Add(Ui.Text(a.Key + (a.Procs > 1 ? " · " + a.Procs.ToString("N0", CultureInfo.CurrentCulture) + " processes" : ""), "Muted", false, 11));
                 Put(row, name, 0);
                 Put(row, Cell(ResourceTimeline.Pct(a.Cpu), Heat(a.Cpu, 25, 50), a.Cpu >= 25), 1);
-                Put(row, Cell(a.Gpu >= 0.5 ? ResourceTimeline.Pct(a.Gpu) + (a.Card.Length > 0 ? " " + a.Card : "") : "", Heat(a.Gpu, 80, 101)), 2);
+                Put(row, GraphicsCell(a.Gpu, a.Card), 2);
                 Put(row, Cell(ResourceTimeline.Gb(a.MemMb), Heat(a.MemMb, 16384, 49152)), 3);
                 Put(row, Cell(a.VramMb > 0 ? ResourceTimeline.Gb(a.VramMb) : ""), 4);
                 var border = new Border { Child = row, Padding = new Thickness(2, 5, 2, 5), BorderThickness = new Thickness(0, 1, 0, 0) };
                 Ui.Ref(border, Border.BorderBrushProperty, "Border");
                 panel.Children.Add(border);
             }
-            string blurb = "The apps that used the most processor, graphics or memory at this moment (smaller ones are only in the totals)."
-                + (b != null && b.Count > 1 ? " This bar covers " + b.Count + " readings from " + b.Start.ToString("T", CultureInfo.CurrentCulture) + " to " + b.End.ToString("T", CultureInfo.CurrentCulture) + "; this is the one with the highest card power." : "");
-            detailHost.Children.Add(ToolsUi.GroupCard("At " + ResourceTimeline.When(r.Time, "ddd d MMM"), blurb, new UIElement[] { panel }));
         }
 
         void CopyReport()

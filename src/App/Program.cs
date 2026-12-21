@@ -145,6 +145,7 @@ namespace TweakBench.App
             AppDomain.CurrentDomain.UnhandledException += (s, e) => AppLog.Error("Unhandled error", e.ExceptionObject as Exception);
 
             var window = new AppWindow(new RealSystem(), settings, false);
+            app.SessionEnding += (s, e) => window.EndSession();
             EventWaitHandle showRequest = null;
             RegisteredWaitHandle showWait = null;
             try
@@ -184,7 +185,7 @@ namespace TweakBench.App
                 }
                 catch (Exception) { kept = null; }
                 MessageBox.Show("Your Tweak Bench settings could not be read, so it starts with the default settings.\n\n" + ex.Message + (kept != null ? "\n\nThe unreadable file was kept as:\n" + kept : ""), "Tweak Bench", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return new AppSettings();
+                return AppSettings.NewProfile();
             }
         }
 
@@ -234,7 +235,7 @@ namespace TweakBench.App
         {
             try
             {
-                using (var request = EventWaitHandle.OpenExisting(ShowEventName)) { request.Set(); return; }
+                using (var request = EventWaitHandle.OpenExisting(ShowEventName, EventWaitHandleRights.Modify)) { request.Set(); return; }
             }
             catch (Exception) { /* the running copy is elevated, or older: fall back to its window */ }
             foreach (var p in Process.GetProcessesByName("Tweak Bench"))
@@ -242,7 +243,7 @@ namespace TweakBench.App
                     if (p.Id != Process.GetCurrentProcess().Id && p.MainWindowHandle != IntPtr.Zero) { ShowWindow(p.MainWindowHandle, 9); SetForegroundWindow(p.MainWindowHandle); if (!elevatedOwner) return; }
             // Windows does not let a normal program bring an administrator program's window forward, so say where it is.
             if (elevatedOwner)
-                MessageBox.Show("Tweak Bench is already open (running as administrator). Switch to its window from the taskbar.", "Tweak Bench", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("Tweak Bench is already open (running as administrator). Check the taskbar or system tray.", "Tweak Bench", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         // ------------------------------------------------------------------ command-line modes

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using TweakBench.Core;
 using TweakBench.Tools;
 
@@ -12,6 +13,7 @@ namespace TweakBench.Tests
         {
             VersionTests(t);
             FolderTests(t);
+            FeedTests(t);
             InstallerFileTests(t);
             ScriptTests(t);
             ResultTests(t);
@@ -42,32 +44,74 @@ namespace TweakBench.Tests
             t.Check(!SelfUpdate.IsInstalledFolder(folder, null) && !SelfUpdate.IsInstalledFolder(folder, "  "), "not installed: no update");
         }
 
+        static string Fixture(byte[] bytes)
+        {
+            string hash;
+            using (var sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            return Json.Serialize(new
+            {
+                Schema = 1, App = "TB", Version = "1.11.0", Bytes = bytes.Length, SHA256 = hash,
+                DownloadUrl = "https://github.com/curtner04/tweak-bench-downloads/releases/download/tweak-bench-1.11.0-" + hash.Substring(0, 16) + "/TB-Setup.exe"
+            });
+        }
+
+        static void FeedTests(T t)
+        {
+            string feed = Fixture(new byte[300 * 1024]);
+            var offer = SelfUpdate.ParseFeed(feed);
+            t.Equal("1.11.0", offer.Version, "match the TB publisher feed");
+            t.Equal(300 * 1024, offer.Bytes, "exact published length");
+            string tag = "-" + offer.Sha256.Substring(0, 16) + "/";
+            foreach (string bad in new[]
+            {
+                "", "null", "{", "[]", feed.Replace("\"TB\"", "\"MK\""), feed.Replace("\"Schema\":1", "\"Schema\":2"),
+                feed.Replace("\"1.11.0\"", "\"1.12.0\""), feed.Replace("\"Bytes\":307200", "\"Bytes\":2"),
+                feed.Replace("\"Bytes\":307200", "\"Bytes\":2147483647"), feed.Replace("https:", "http:"),
+                feed.Replace("github.com", "github.com.example.org"), feed.Replace("curtner04", "another-owner"),
+                feed.Replace("tweak-bench-downloads", "other-repo"), feed.Replace("TB-Setup.exe", "other.exe"),
+                feed.Replace(".exe", ".exe?next=1234"), feed.Replace(offer.Sha256, "aa"),
+                feed.Replace(tag, "/"), feed.Replace(tag, "-ffffffffffffffff/"), feed + new string(' ', 16384)
+            })
+                t.Throws<InvalidDataException>(() => SelfUpdate.ParseFeed(bad), "reject malformed or mismatched update metadata");
+            t.Check(SelfUpdate.IsReleaseAsset(new Uri("https://release-assets.githubusercontent.com/a?sig=sample")), "HTTPS release asset accepted");
+            foreach (string bad in new[] { "https://unrelated.example.org/", "https://user@objects.githubusercontent.com/",
+                "http://objects.githubusercontent.com/", "https://objects.githubusercontent.com.example.org/", "https://objects.githubusercontent.com:8443/a" })
+                t.Check(!SelfUpdate.IsReleaseAsset(new Uri(bad)), "refuse other redirect targets");
+        }
+
         static void InstallerFileTests(T t)
         {
             string dir = t.TempFolder();
-            string small = Path.Combine(dir, "small.exe");
-            File.WriteAllBytes(small, new byte[] { (byte)'M', (byte)'Z', 0, 0 });
-            t.Check(SelfUpdate.CheckInstaller(small) != null, "a tiny file is refused");
-            string html = Path.Combine(dir, "page.exe");
             var bytes = new byte[300 * 1024];
-            bytes[0] = (byte)'<'; bytes[1] = (byte)'h';
-            File.WriteAllBytes(html, bytes);
-            t.Check(SelfUpdate.CheckInstaller(html) != null, "a web page saved as .exe is refused");
-            string good = Path.Combine(dir, "good.exe");
             bytes[0] = (byte)'M'; bytes[1] = (byte)'Z';
-            File.WriteAllBytes(good, bytes);
-            t.Equal<string>(null, SelfUpdate.CheckInstaller(good), "a Windows program of a plausible size is accepted");
-            t.Check(SelfUpdate.CheckInstaller(Path.Combine(dir, "missing.exe")) != null, "a missing file is refused");
+            var offer = SelfUpdate.ParseFeed(Fixture(bytes));
+            string good = SelfUpdate.StageInstaller(new MemoryStream(bytes), dir, offer);
+            t.Check(File.Exists(good) && new FileInfo(good).Length == bytes.Length, "matching fixture stages successfully");
+            t.Throws<InvalidDataException>(() => SelfUpdate.StageInstaller(new MemoryStream(new byte[4]), dir, offer), "truncated file rejected");
+            t.Throws<InvalidDataException>(() => SelfUpdate.StageInstaller(new MemoryStream(new byte[bytes.Length + 1]), dir, offer), "oversized file rejected");
+            bytes[bytes.Length - 1] = 1;
+            t.Throws<InvalidDataException>(() => SelfUpdate.StageInstaller(new MemoryStream(bytes), dir, offer), "same size and header, different SHA-256 rejected");
+            bytes[0] = (byte)'<';
+            var html = SelfUpdate.ParseFeed(Fixture(bytes));
+            t.Throws<InvalidDataException>(() => SelfUpdate.StageInstaller(new MemoryStream(bytes), dir, html), "valid checksum but wrong file type rejected");
+            t.Check(Directory.GetFiles(dir).Length == 1 && File.Exists(good), "only the successful download remains");
         }
 
         static void ScriptTests(T t)
         {
             t.Equal("'it''s'", SelfUpdate.Quote("it's"), "single quotes are doubled");
+            var offer = SelfUpdate.ParseFeed(Fixture(new byte[300 * 1024]));
+            t.Throws<ArgumentException>(() => SelfUpdate.Quote("a\"b"), "command boundary cannot be quoted into a path");
             string script = SelfUpdate.BuildScript(4321, @"C:\Users\O'Neil\AppData\Local\Temp\Tweak Bench update\TB-Setup-1.11.0.exe",
-                @"C:\Users\O'Neil\AppData\Local\Programs\Tweak Bench\Tweak Bench.exe", "1.11.0", @"C:\logs\update-result.txt", @"C:\logs\update-install.log");
-            t.Check(script.Contains("Wait-Process -Id 4321"), "waits for Tweak Bench to close first");
+                @"C:\Users\O'Neil\AppData\Local\Programs\Tweak Bench\Tweak Bench.exe", offer, @"C:\logs\update-result.txt", @"C:\logs\update-install.log");
+            t.Check(script.Contains("Get-Process -Id 4321") && script.Contains("$deadline"), "waits for Tweak Bench to close first");
+            t.Check(script.Contains("Administrator)) { exit 1 }"), "the finisher refuses elevated installation");
+            t.Check(script.Contains("Read', 'Read'") && script.Contains("ComputeHash($file)") && script.Contains(offer.Sha256)
+                && script.IndexOf("ComputeHash($file)", StringComparison.Ordinal) < script.IndexOf("Start-Process", StringComparison.Ordinal),
+                "recheck the digest under a read lock before the first launch");
+            t.Check(!script.Contains("\""), "the embedded command cannot terminate its quoted argument");
             t.Check(script.Contains("/VERYSILENT") && script.Contains("/SUPPRESSMSGBOXES") && script.Contains("/NORESTART"), "the installer runs silently and never restarts the PC");
-            t.Check(script.Contains("/LOG=\"C:\\logs\\update-install.log\""), "the installer writes a log");
+            t.Check(script.Contains("/LOG=") && script.Contains(@"C:\logs\update-install.log"), "the installer writes a log");
             t.Check(script.Contains("'C:\\Users\\O''Neil\\AppData\\Local\\Programs\\Tweak Bench\\Tweak Bench.exe'"), "paths with an apostrophe are quoted");
             t.Check(script.IndexOf("Start-Process -FilePath 'C:\\Users\\O''Neil\\AppData\\Local\\Programs", StringComparison.Ordinal) > script.IndexOf("-Wait -PassThru", StringComparison.Ordinal), "Tweak Bench opens again after the installer finished");
             t.Check(script.Contains("'1.11.0|' + $code"), "the result file records the version and exit code");
@@ -84,6 +128,10 @@ namespace TweakBench.Tests
             t.Check(failed && m.Contains("still 1.10.0"), "exit code 0 but still the old version is a failure");
             m = SelfUpdate.DescribeResult("1.11.0|-2", "1.10.0", "log", out failed);
             t.Check(failed && m.Contains("could not be started"), "installer that never started");
+            m = SelfUpdate.DescribeResult("1.11.0|-3", "1.10.0", "log", out failed);
+            t.Check(failed && m.Contains("verified"), "late integrity failure is reported");
+            SelfUpdate.DescribeResult("bad|0", "1.10.0", "log", out failed);
+            t.Check(failed, "a malformed update result cannot claim success");
             t.Equal<string>(null, SelfUpdate.DescribeResult("  ", "1.10.0", "log", out failed), "nothing to report");
         }
 

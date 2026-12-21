@@ -2,10 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading;
 using TweakBench.Core;
 
 namespace TweakBench.Tools
@@ -19,7 +17,7 @@ namespace TweakBench.Tools
         ResetWindowsUpdate,
         ResetNetwork,
         FlushDns,
-        ClearTemp,
+        ReviewTemp,
         RestorePoint,
         RestartExplorer,
         OpenWindowsUpdate
@@ -53,13 +51,6 @@ namespace TweakBench.Tools
         public string Arguments = "";
     }
 
-    public sealed class TempCleanResult
-    {
-        public long Bytes;
-        public int Files;
-        public int Skipped;
-    }
-
     /// <summary>The repair tasks, classic tool shortcuts, and the code that runs them. No WPF in here.</summary>
     public static class RepairTools
     {
@@ -90,9 +81,8 @@ namespace TweakBench.Tools
 
             new RepairTask { Kind = RepairKind.FlushDns, Group = GroupQuick, Title = "Flush the DNS cache", Button = "Flush", Glyph = "\uE774", Long = false,
                 Description = "Forgets stored website addresses so Windows looks them up again. Helps after a site moves or a DNS change.", Confirm = "" },
-            new RepairTask { Kind = RepairKind.ClearTemp, Group = GroupQuick, Title = "Clear temporary files", Button = "Check and clear", Glyph = "\uE74D", Long = false,
-                Description = "Deletes files older than 24 hours from your Temp folder and older than 7 days from C:\\Windows\\Temp. Files in use are skipped. Shows how much space it frees.",
-                Confirm = "Clear temporary files?" },
+            new RepairTask { Kind = RepairKind.ReviewTemp, Group = GroupQuick, Title = "Review temporary files", Button = "Storage Lens", Glyph = "\uE74D", Long = false,
+                Description = "Open Storage Lens and choose Temp to inspect it. Even an old file here can be a virtual disk or active project." },
             new RepairTask { Kind = RepairKind.RestorePoint, Group = GroupQuick, Title = "Create a restore point", Button = "Create", Glyph = "\uE777", NeedsAdmin = true, Long = false,
                 Description = "Saves a snapshot of system settings you can go back to in System Restore. Windows allows one per 24 hours unless that limit is changed.",
                 Confirm = "Create a System Restore point called \"Tweak Bench\" now?" },
@@ -224,144 +214,5 @@ namespace TweakBench.Tools
 
         public static string FlushDnsPath { get { return ProcessRunner.System32("ipconfig.exe"); } }
         public const string FlushDnsArgs = "/flushdns";
-
-        // ---- temporary files ----
-
-        /// <summary>The folders Tweak Bench clears: the user's Temp folder and C:\Windows\Temp.</summary>
-        public static List<string> TempFolders()
-        {
-            var list = new List<string>();
-            try
-            {
-                string t = Path.GetFullPath(Path.GetTempPath()).TrimEnd('\\');
-                if (Directory.Exists(t) && IsSafeTempRoot(t)) list.Add(t);
-            }
-            catch (Exception) { }
-            try
-            {
-                string w = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
-                if (Directory.Exists(w) && IsSafeTempRoot(w) && !list.Contains(w, StringComparer.OrdinalIgnoreCase)) list.Add(w);
-            }
-            catch (Exception) { }
-            return list;
-        }
-
-        /// <summary>How long a file in the user's Temp folder must be untouched before it is cleared.</summary>
-        public static readonly TimeSpan UserTempAge = TimeSpan.FromHours(24);
-        /// <summary>C:\Windows\Temp keeps files longer: installers and servicing may still need them after a restart (Disk Cleanup uses 7 days).</summary>
-        public static readonly TimeSpan WindowsTempAge = TimeSpan.FromDays(7);
-
-        /// <summary>True for C:\Windows\Temp.</summary>
-        public static bool IsWindowsTemp(string folder)
-        {
-            try { return string.Equals(Path.GetFullPath(folder).TrimEnd('\\'), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp"), StringComparison.OrdinalIgnoreCase); }
-            catch (Exception) { return false; }
-        }
-
-        /// <summary>The age a file must have in <paramref name="folder"/> before it is cleared.</summary>
-        public static TimeSpan AgeFor(string folder) { return IsWindowsTemp(folder) ? WindowsTempAge : UserTempAge; }
-
-        /// <summary>A real folder (not a junction or symbolic link) named Temp or Tmp, or one under %LOCALAPPDATA%. An unusual TEMP setting never points the cleaner at documents.</summary>
-        public static bool IsSafeTempRoot(string folder)
-        {
-            try
-            {
-                string full = Path.GetFullPath(folder).TrimEnd('\\');
-                if ((new DirectoryInfo(full).Attributes & FileAttributes.ReparsePoint) != 0) return false;
-                string leaf = Path.GetFileName(full);
-                if (string.Equals(leaf, "Temp", StringComparison.OrdinalIgnoreCase) || string.Equals(leaf, "Tmp", StringComparison.OrdinalIgnoreCase)) return true;
-                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData).TrimEnd('\\');
-                return local.Length > 0 && full.StartsWith(local + "\\", StringComparison.OrdinalIgnoreCase);
-            }
-            catch (Exception) { return false; }
-        }
-
-        /// <summary>Counts or clears every folder with its own age (24 hours; 7 days for C:\Windows\Temp) and adds the results together.</summary>
-        public static TempCleanResult CleanTempFolders(IEnumerable<string> folders, DateTime nowUtc, bool delete, CancellationToken cancel)
-        {
-            var total = new TempCleanResult();
-            foreach (string f in folders)
-            {
-                if (cancel.IsCancellationRequested) break;
-                var r = CleanTemp(new[] { f }, nowUtc - AgeFor(f), delete, cancel);
-                total.Files += r.Files; total.Bytes += r.Bytes; total.Skipped += r.Skipped;
-            }
-            return total;
-        }
-
-        /// <summary>
-        /// Counts (<paramref name="delete"/> false) or deletes files in <paramref name="folders"/> last written before
-        /// <paramref name="olderThanUtc"/>. Locked files and folders that cannot be read are skipped. Junctions and symbolic links are never
-        /// followed. Empty folders that are old enough are removed after their files. Safe to cancel.
-        /// </summary>
-        public static TempCleanResult CleanTemp(IEnumerable<string> folders, DateTime olderThanUtc, bool delete, CancellationToken cancel)
-        {
-            var result = new TempCleanResult();
-            foreach (string root in folders)
-            {
-                if (cancel.IsCancellationRequested) break;
-                if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
-                // Never act on a drive root or a very short path by mistake.
-                string full = Path.GetFullPath(root);
-                // A root that is itself a junction or symbolic link would send the cleaning somewhere else.
-                if ((new DirectoryInfo(full).Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                if (full.Length < 8 || string.Equals(Path.GetPathRoot(full), full, StringComparison.OrdinalIgnoreCase)) continue;
-                Walk(new DirectoryInfo(full), olderThanUtc, delete, result, cancel, true);
-            }
-            return result;
-        }
-
-        static bool Walk(DirectoryInfo dir, DateTime olderThanUtc, bool delete, TempCleanResult result, CancellationToken cancel, bool isRoot)
-        {
-            bool empty = true;
-            FileInfo[] files;
-            DirectoryInfo[] dirs;
-            try { files = dir.GetFiles(); dirs = dir.GetDirectories(); }
-            catch (Exception) { result.Skipped++; return false; }
-
-            foreach (FileInfo file in files)
-            {
-                if (cancel.IsCancellationRequested) return false;
-                try
-                {
-                    if ((file.Attributes & FileAttributes.ReparsePoint) != 0) { empty = false; continue; }
-                    if (file.LastWriteTimeUtc >= olderThanUtc || file.CreationTimeUtc >= olderThanUtc) { empty = false; continue; }
-                    long size = file.Length;
-                    if (delete)
-                    {
-                        if ((file.Attributes & FileAttributes.ReadOnly) != 0) file.Attributes &= ~FileAttributes.ReadOnly;
-                        file.Delete();
-                    }
-                    result.Bytes += size;
-                    result.Files++;
-                }
-                catch (Exception) { result.Skipped++; empty = false; }
-            }
-            foreach (DirectoryInfo sub in dirs)
-            {
-                if (cancel.IsCancellationRequested) return false;
-                try
-                {
-                    if ((sub.Attributes & FileAttributes.ReparsePoint) != 0) { empty = false; continue; }
-                    bool subEmpty = Walk(sub, olderThanUtc, delete, result, cancel, false);
-                    if (subEmpty && sub.LastWriteTimeUtc < olderThanUtc)
-                    {
-                        if (delete) sub.Delete(false);
-                    }
-                    else empty = false;
-                }
-                catch (Exception) { result.Skipped++; empty = false; }
-            }
-            return empty && !isRoot;
-        }
-
-        /// <summary>"12 files, 340 MB" and the skip count, for the result message.</summary>
-        public static string DescribeTemp(TempCleanResult r, bool deleted)
-        {
-            string text = Cmd.Plural(r.Files, "file", "files") + ", " + Cmd.FormatSize(r.Bytes);
-            if (deleted) text = "Freed " + Cmd.FormatSize(r.Bytes) + " (" + Cmd.Plural(r.Files, "file", "files") + " removed)";
-            if (r.Skipped > 0) text += ". " + Cmd.Plural(r.Skipped, "item was", "items were") + " in use or protected and skipped";
-            return text + ".";
-        }
     }
 }

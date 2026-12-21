@@ -1,5 +1,35 @@
 # Tweak Bench changelog
 
+## 1.19.1 - 2026-12-18
+
+- **Review and apply** asks before continuing if Windows reports a restore point warning. Review the outcome of each change. Failed entries cannot be undone through History.
+- **History** checks the active Windows account before snapshot export and Undo. Undo now asks before replacing settings that may have changed since the original entry.
+- Restart, switching to administrator and configuration transfer keep the app open if saving fails. Transfer explains how to finish background recording first and uses the helper beside the app.
+
+## 1.19.0 - 2026-12-18
+
+- **Start here** opens with standard permissions for new profiles. Choose **Run as administrator** when a change needs it. Existing startup choices stay in place.
+- **Safety, privacy and support** explains what History can undo and when the app connects to other services. Preview and copy a short support summary without including names, paths or logs. Nothing is submitted automatically.
+- **History → Save snapshot…** reads current tweak states into a new text file. It leaves out names, paths, raw settings and pending choices. Review the file before sharing.
+- **Update now** checks the installer against the published version, file size and SHA-256 checksum. A canceled or mismatched download stops before installation. Updates wait for active work and require saving your pending choices.
+
+## 1.18.0 - 2026-12-18
+
+- **Install apps** and **Remove built-in apps** now fit more apps side by side as you widen the window. Click anywhere in an available entry to select it. Removal advice stays visible. The Install filter is beside the title, and you can hover over an app to see its package ID.
+- In **What's using my PC**, click a heading or focus it and press Enter to sort by app name, processor, graphics, memory or video memory. Select it again to reverse the order. The arrow and the live dropdown follow your choice through refreshes. Timeline details keep their own sort order.
+
+## 1.17.0 - 2026-12-17
+
+- Choose **⋯ → Settings → When I click X**. The default still closes Tweak Bench. **Minimize to the system tray** keeps your window, staged work and running tasks available. The setting saves immediately.
+- Click the tray icon or launch Tweak Bench again to restore it. Right-click the icon for **Restore Tweak Bench** or **Exit Tweak Bench**. The main **⋯** menu also offers **Exit Tweak Bench**.
+
+## 1.16.0 - 2026-12-17
+
+- Open **Tools → Storage Lens** or search for storage. Scan a folder, a local drive or all fixed drives. Expand folders, see the largest files and file types, and turn on **Size on disk** for allocation and hard-link checks. **Stop** keeps partial results.
+- **Review** groups possible savings separately from protected files. **Apps & games** shows Windows, Steam and Epic install records, activity clues and official management routes. **Checks** can compare whole files by SHA-256 and look for capture or model names in selected databases and settings.
+- **Repair & tools → Review temporary files** replaces the old bulk Temp cleaner. Virtual disks and app data can live in Temp indefinitely. Only selected, verified npm cache blobs and crash dumps can be removed directly, with a separate preview and permanent-removal confirmation.
+- **Cleanup** reports individual outcomes, logical and allocated bytes, and the observed change in free space. **Measure changes** compares free space and Recycle Bin totals across actions in other apps. Storage Lens never empties the bin.
+
 ## 1.15.0 - 2026-12-07
 
 - New tool page: **What's using my PC**, to see which apps use the processor, the graphics cards and memory, now and earlier. Each app's processes are added up (a browser's tabs count for the browser, WebView2 for the app that uses it) and shown with the program's own name, so a program with an odd file name shows by its real name.

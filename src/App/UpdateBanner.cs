@@ -24,6 +24,7 @@ namespace TweakBench.App
         readonly Button updateButton, laterButton;
         UpdateOffer offer;
         bool working;
+        IDisposable downloadBusy;
 
         static string WorkFolder { get { return Path.Combine(Path.GetTempPath(), "Tweak Bench update"); } }
         static string ResultFile { get { return Path.Combine(Paths.Logs, "update-result.txt"); } }
@@ -50,7 +51,7 @@ namespace TweakBench.App
             text.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(text, 1);
             grid.Children.Add(text);
-            updateButton = Ui.Button("Update now", UpdateNow, "Primary", "Download the new version and install it. Tweak Bench closes and opens again by itself.");
+            updateButton = Ui.Button("Update now", UpdateNow, "Primary", "Download and verify the installer, then close Tweak Bench, update and reopen it.");
             updateButton.Margin = new Thickness(16, 0, 0, 0);
             updateButton.Padding = new Thickness(14, 5, 14, 5);
             Grid.SetColumn(updateButton, 2);
@@ -83,7 +84,7 @@ namespace TweakBench.App
                     UpdateOffer found = SelfUpdate.FindNewer(Release.Version);
                     if (found == null) { AppLog.Info("Update check: " + Release.Version + " is the latest."); return; }
                     AppLog.Info("Update check: " + found.Version + " is available (" + found.InstallerUrl + ").");
-                    ctx.OnUi(() => Show(found));
+                    ctx.OnUi(() => { if (ctx.Settings.CheckForUpdates) Show(found); });
                 }
                 catch (Exception ex) { AppLog.Info("Update check skipped: " + ex.Message); }
             });
@@ -116,7 +117,7 @@ namespace TweakBench.App
 
         void SetWorking(bool on)
         {
-            working = on;
+            ctx.UpdatePending = working = on;
             updateButton.IsEnabled = !on;
             laterButton.IsEnabled = !on;
         }
@@ -126,19 +127,49 @@ namespace TweakBench.App
             if (offer == null || working || refuseWhileBusy("updating")) return;
             UpdateOffer target = offer;
             SetWorking(true);
-            text.Text = "Downloading Tweak Bench " + target.Version + "…";
+            downloadBusy = ctx.BeginBusy("Checking the update");
+            text.Text = "Downloading and verifying Tweak Bench " + target.Version + "…";
             Task.Run(() =>
             {
                 string setup;
                 try { setup = SelfUpdate.Download(target, WorkFolder); }
-                catch (Exception ex) { AppLog.Error("Update download failed", ex); ctx.OnUi(() => Failed("The download did not work: " + ex.Message)); return; }
-                // The network monitor runs from this exe without a window, so the installer could not close it: stop it now.
-                // The new version starts it again when it opens (the setting is unchanged).
-                bool monitorStopped = NetMonitorControl.Quit(5000);
-                if (!monitorStopped) AppLog.Warn("Update: the network monitor did not stop within 5 seconds.");
-                if (!ResourceRecorderControl.Quit(5000)) AppLog.Warn("Update: the resource recorder did not stop within 5 seconds.");
-                ctx.OnUi(() => Finish(target, setup));
+                catch (Exception ex)
+                {
+                    AppLog.Error("Update download failed", ex);
+                    ctx.OnUi(() => { downloadBusy.Dispose(); Failed("Update canceled. " + ex.Message); });
+                    return;
+                }
+                ctx.OnUi(() => Prepare(target, setup));
             });
+        }
+
+        void Prepare(UpdateOffer target, string setup)
+        {
+            downloadBusy.Dispose();
+            // A long operation may have started while the file was downloading.
+            if (ctx.IsBusy || !ctx.Window.IsEnabled || ctx.Window.OwnedWindows.Count != 0 || !RunningInstalledCopy())
+            {
+                SelfUpdate.TryDelete(setup);
+                Failed("Update canceled. Finish any active work and close open dialogs before trying again.");
+                return;
+            }
+            text.Text = "Verified. Waiting for background recording to finish…";
+            ctx.Window.IsEnabled = false;
+            Task.Run(() =>
+            {
+                if (!NetMonitorControl.Quit(5000) || !ResourceRecorderControl.Quit(5000))
+                    ctx.OnUi(() => RestoreAfterFailure(setup, "A background monitor is still running. Try again later."));
+                else ctx.OnUi(() => Finish(target, setup));
+            });
+        }
+
+        void RestoreAfterFailure(string setup, string message)
+        {
+            ctx.Window.IsEnabled = true;
+            SelfUpdate.TryDelete(setup);
+            NetworkHealthPage.EnsureOnStart(ctx);
+            ResourcesPage.EnsureOnStart(ctx);
+            Failed(message);
         }
 
         void Finish(UpdateOffer target, string setup)
@@ -146,25 +177,33 @@ namespace TweakBench.App
             text.Text = "Installing Tweak Bench " + target.Version + ". Tweak Bench closes now and opens again when it is done.";
             try
             {
+                if (ctx.IsBusy) throw new InvalidOperationException("Finish the active task and try again.");
                 leave(() =>
                 {
                     Directory.CreateDirectory(Paths.Logs);
                     try { File.Delete(ResultFile); } catch (Exception) { }
-                    string script = Path.Combine(WorkFolder, "finish-update.ps1");
-                    File.WriteAllText(script, SelfUpdate.BuildScript(Process.GetCurrentProcess().Id, setup, NotificationPanel.AppExePath, target.Version, ResultFile, InstallLog), new System.Text.UTF8Encoding(true));
-                    var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-                        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\"")
-                    { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = WorkFolder };
-                    using (Process.Start(psi)) { }
+                    // Keep the verification logic in memory. Never execute a writable temporary script.
+                    string script = SelfUpdate.BuildScript(Process.GetCurrentProcess().Id, setup, NotificationPanel.AppExePath, target, ResultFile, InstallLog);
+                    string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+                    string args = "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" + script + "\"";
+                    if (ctx.IsElevated)
+                    {
+                        string reason;
+                        if (!NormalRights.Start(shell, args, out reason))
+                            throw new InvalidOperationException("Reopen with standard rights and retry. " + reason);
+                    }
+                    else
+                    {
+                        using (Process.Start(new ProcessStartInfo(shell, args)
+                        { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory })) { }
+                    }
                     AppLog.Info("Update: closing to install " + target.Version + " silently.");
                 });
             }
             catch (Exception ex)
             {
                 AppLog.Error("Update could not start", ex);
-                NetworkHealthPage.EnsureOnStart(ctx);
-                ResourcesPage.EnsureOnStart(ctx);
-                Failed("The update could not start: " + ex.Message);
+                RestoreAfterFailure(setup, "The update could not start. " + ex.Message);
             }
         }
 

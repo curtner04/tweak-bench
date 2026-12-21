@@ -16,7 +16,7 @@ namespace TweakBench.App
         StackPanel list;
         string query = "";
         int found, hiddenAdvanced;
-        bool offerNotifications;
+        bool offerNotifications, offerStorage;
 
         public SearchPage(UiContext ctx, TweakModel model) : base(ctx) { this.model = model; }
 
@@ -28,6 +28,7 @@ namespace TweakBench.App
             get
             {
                 if (string.IsNullOrWhiteSpace(query)) return "Type in the search box to find a tweak by what it does.";
+                if (found == 0 && offerStorage) return "Open Storage Lens to see what is taking up space.";
                 if (found == 0 && offerNotifications) return "Notification pop-ups can be moved on the System & desktop page.";
                 if (found == 0) return "No tweak matches \"" + query.Trim() + "\".";
                 return found + (found == 1 ? " tweak matches" : " tweaks match") + " \"" + query.Trim() + "\".";
@@ -73,7 +74,16 @@ namespace TweakBench.App
             offerNotifications = words.Length > 0 && words.All(w => NotificationPanel.SearchWords.Any(k => k.Contains(w)))
                 && words.Any(w => w.Length >= 4 && new[] { "notification", "pop-up", "popup", "toast", "banner", "alert" }.Any(k => k.Contains(w) || k == w.TrimEnd('s')));
 
+            const string storage = "storage lens disk drives space cleanup clean up temp files folders size largest games steam epic duplicates caches screenshots models uninstall";
+            offerStorage = words.Any(w => w.Length >= 3) && words.All(storage.Contains);
             list.Children.Clear();
+            if (offerStorage)
+            {
+                var open = Ui.Button("Open Storage Lens", () => Ctx.Navigate("storage"), "Small");
+                open.HorizontalAlignment = HorizontalAlignment.Left;
+                list.Children.Add(Ui.Card(Ui.Stack(8, Ui.Text("Storage Lens", "Text", true, 14),
+                    Ui.Para("Find large folders, check game activity and review cleanup options."), open)));
+            }
             cards.Clear();
             if (offerNotifications) list.Children.Add(NotificationResult());
             foreach (Tweak t in matches.Take(MaxResults))
@@ -93,7 +103,7 @@ namespace TweakBench.App
                 row.Children.Add(show);
                 list.Children.Add(row);
             }
-            if (found == 0 && words.Length > 0 && hiddenAdvanced == 0 && !offerNotifications)
+            if (!offerStorage && found == 0 && words.Length > 0 && hiddenAdvanced == 0 && !offerNotifications)
                 list.Children.Add(Ui.Note("Try a shorter or different word, for example \"restart\", \"ads\", \"taskbar\" or \"dns\".", "Info"));
         }
 

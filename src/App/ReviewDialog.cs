@@ -219,8 +219,8 @@ namespace TweakBench.App
             restoreBox = new CheckBox { Content = "Create a restore point first (recommended)", IsChecked = ctx.Settings.RestorePointFirst && ctx.IsElevated, IsEnabled = ctx.IsElevated, Margin = new Thickness(2, 10, 0, 0) };
             bottom.Children.Add(restoreBox);
             string restoreHelp = ctx.IsElevated
-                ? "If something goes wrong you can go back to the restore point from Windows. Every change is also saved in History, so you can undo it one by one."
-                : "Restore points need administrator rights. Every change is still saved in History, so you can undo it one by one.";
+                ? "A restore point gives you another recovery option. History can undo eligible tweaks when their previous values were recorded."
+                : "Restore points need administrator rights. History can undo eligible tweaks when their previous values were recorded.";
             var help = Ui.Para(restoreHelp, "Muted", 12);
             help.Margin = new Thickness(29, 3, 0, 0);
             bottom.Children.Add(help);
@@ -292,9 +292,9 @@ namespace TweakBench.App
                     {
                         string msg = rp == null ? "No reason was given." : rp.Message;
                         bool go = false;
-                        ctx.Dispatcher.Invoke(new Action(() => go = Ui.Confirm(Window, "Tweak Bench could not create a restore point.\n\n" + msg + "\n\nApply the changes anyway? Each one is still saved in History, so you can undo it there.", "Restore point")));
+                        ctx.Dispatcher.Invoke(new Action(() => go = Ui.Confirm(Window, "A new restore point could not be confirmed.\n\n" + msg + "\n\nHistory may not be able to undo every change. Apply anyway?", "Restore point")));
                         if (!go) { proceed = false; return; }
-                        restoreNote = "No restore point was created";
+                        restoreNote = "No new restore point confirmed";
                     }
                 }
                 result = ctx.Engine.Apply(plan, label, progress);
@@ -332,7 +332,7 @@ namespace TweakBench.App
             applying = false;
             ctx.RefreshTweaks();
             heading.Text = "Something went wrong";
-            sub.Text = "Tweak Bench stopped before finishing. Check History to see what was changed; every change there can be undone.";
+            sub.Text = "Tweak Bench stopped before finishing. Review the current settings and History before trying again. Some changes may be missing from History.";
             body.Content = Ui.Note(ex.Message, "Bad");
             footer.Children.Clear();
             Button close = Ui.Button("Close", () => Window.Close(), "Primary");
@@ -362,7 +362,7 @@ namespace TweakBench.App
             layout.Children.Add(followUps);
             if (!string.IsNullOrEmpty(result.HistoryError))
             {
-                Border warn = Ui.Note("The changes were made, but Tweak Bench could not save them to its history file (" + result.HistoryError + "). Undo works until you close Tweak Bench; after that, turning a tweak off restores the Windows default.", "Warn");
+                Border warn = Ui.Note(result.HistoryError, "Warn");
                 warn.Margin = new Thickness(0, 0, 0, 6);
                 followUps.Children.Add(warn);
             }
@@ -389,8 +389,8 @@ namespace TweakBench.App
             if (failed > 0)
             {
                 bool notPutBack = result.Batch != null && result.Batch.Entries.Any(e => !e.Ok && !e.RolledBack);
-                if (notPutBack) followUps.Children.Add(Ui.Note("A failed change could not be fully put back. Open History to see what was changed and undo it.", "Bad"));
-                else followUps.Children.Add(Ui.Note("A failed change was put back as it was. You can see and undo everything in History.", "Warn"));
+                if (notPutBack) followUps.Children.Add(Ui.Note("A failed change could not be fully reversed. Stop here and review the error details and recovery options. History cannot undo this failed entry.", "Bad"));
+                else followUps.Children.Add(Ui.Note("Review the failed items below and check the current settings before trying again.", "Warn"));
             }
 
             var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };

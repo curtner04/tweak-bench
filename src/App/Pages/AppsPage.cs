@@ -250,28 +250,26 @@ namespace TweakBench.App
         public AppsPage(UiContext ctx) : base(ctx) { }
         public override string Id { get { return "apps"; } }
         public override string Title { get { return "Remove built-in apps"; } }
-        public override string Subtitle { get { return "Get rid of the extra apps that come with Windows and with new PCs."; } }
+        public override string Subtitle { get { return "Review apps before removing them from your account. You can reinstall them from the Microsoft Store."; } }
         public override string Glyph { get { return ""; } }
 
         protected override FrameworkElement Build()
         {
             var root = new StackPanel();
-            root.Children.Add(ToolsUi.Intro("Tick the apps you do not want, then press Remove. Tweak Bench shows exactly what will go before anything happens. "
-                + "Removing an app only affects your account unless you choose otherwise, and you can get any of them back from the Microsoft Store."));
 
             countText = Ui.Text("", "Text", true);
-            scanText = Ui.Text("", "Muted", false, 12);
+            scanText = Ui.Text("", "Muted", false, 12, true);
             removeButton = Ui.Button("Remove selected apps", ReviewAndRemove, "Danger");
             refreshButton = Ui.Button("Check again", () => Scan(true), "Ghost", "Looks at which of these apps are installed right now");
             provisionedBox = new CheckBox
             {
-                Content = "Also stop them coming back for new user accounts on this PC",
+                Content = "Also remove for new accounts",
                 ToolTip = Ctx.IsElevated ? "Also removes them from the Windows image, so new accounts do not get them." : "Needs administrator rights. Use \"Run as administrator\" in the sidebar.",
                 IsEnabled = Ctx.IsElevated
             };
             provisionedBox.Checked += (s, e) => UpdateState();
             provisionedBox.Unchecked += (s, e) => UpdateState();
-            root.Children.Add(ToolsUi.Toolbar(removeButton, countText, refreshButton, provisionedBox, scanText));
+            root.Children.Add(AppCatalog.Toolbar(removeButton, countText, refreshButton, provisionedBox, scanText));
 
             resultHost = new StackPanel();
             root.Children.Add(resultHost);
@@ -287,14 +285,14 @@ namespace TweakBench.App
                 foreach (var app in BuiltInApps.All.Where(a => a.Group == group))
                 {
                     var row = new Row { App = app, StatusHost = new ContentControl { Content = ToolsUi.StatusPill("Checking...", "muted") } };
-                    row.Container = ToolsUi.CheckRow(out row.Box, app.Name, app.Description, "Keep it if you " + app.KeepIf, row.StatusHost);
+                    row.Container = AppCatalog.Choice(out row.Box, app.Name, app.Description, app.Package, row.StatusHost, "Keep it if you " + app.KeepIf);
                     row.Box.IsChecked = pending.Contains(app.Package);
                     row.Box.Checked += (s, e) => { SavePending(); UpdateState(); };
                     row.Box.Unchecked += (s, e) => { SavePending(); UpdateState(); };
                     rows.Add(row);
                     groupRows.Add(row.Container);
                 }
-                root.Children.Add(ToolsUi.GroupCard(group, BuiltInApps.GroupBlurb(group), groupRows));
+                root.Children.Add(AppCatalog.Group(group, BuiltInApps.GroupBlurb(group), groupRows));
             }
             loading = false;
             UpdateState();
@@ -378,7 +376,6 @@ namespace TweakBench.App
                 row.StatusHost.Content = here ? ToolsUi.StatusPill("Installed", "info") : ToolsUi.StatusPill("Not installed", "muted");
                 row.Box.IsEnabled = here;
                 if (!here) row.Box.IsChecked = false;
-                row.Container.Opacity = here ? 1.0 : 0.6;
             }
             loading = false;
             SavePending();

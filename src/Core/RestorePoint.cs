@@ -25,7 +25,7 @@ namespace TweakBench.Core
             string quoted = "'" + text.Replace("'", "''") + "'";
 
             // The "once per 24 hours" notice is a warning, not an error: capture it so it can be told apart from a failure.
-            string script = "$w=$null; Checkpoint-Computer -Description " + quoted + " -RestorePointType MODIFY_SETTINGS -WarningVariable w -WarningAction SilentlyContinue; if ($w) { Write-Output ('TB-WARNING: ' + (($w | ForEach-Object { $_.ToString() }) -join ' ')) }";
+            string script = "$w=$null; Checkpoint-Computer -Description " + quoted + " -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningVariable w -WarningAction SilentlyContinue; if ($w) { Write-Output ('TB-WARNING: ' + (($w | ForEach-Object { $_.ToString() }) -join ' ')) }";
 
             ProcessResult r;
             try { r = sys.Run(ProcessRunner.PowerShell, ProcessRunner.PowerShellArgs(script), 180000); }
@@ -38,18 +38,15 @@ namespace TweakBench.Core
             Match m = Regex.Match(output, "TB-WARNING:(.*)", RegexOptions.Singleline);
             if (m.Success) warning = m.Groups[1].Value.Trim();
 
-            if (r.ExitCode == 0)
-            {
-                // Windows allows one automatic restore point per 1440 minutes (24 hours). The number is the same in every language.
-                if (warning != null && warning.Contains("1440"))
-                    return new RestorePointResult { Ok = true, Message = "Windows already made a restore point in the last 24 hours, so that one protects you. Windows allows one new restore point a day." };
-                if (warning != null && LooksDisabled(warning))
-                    return new RestorePointResult { Ok = false, Message = ProtectionHelp };
-                return new RestorePointResult { Ok = true, Message = "Restore point created." + (warning != null ? " Windows said: " + FirstLine(warning) : "") };
-            }
+            // A warning can be the only indication that Windows declined to create a new point.
+            if (r.ExitCode == 0 && warning == null && string.IsNullOrWhiteSpace(r.Error))
+                return new RestorePointResult { Ok = true, Message = "Restore point created." };
 
             if (LooksDisabled(output)) return new RestorePointResult { Ok = false, Message = ProtectionHelp };
-            if (output.Contains("1440")) return new RestorePointResult { Ok = true, Message = "Windows already made a restore point in the last 24 hours, so that one protects you. Windows allows one new restore point a day." };
+            if (warning != null && (warning.Contains("1440") || warning.Contains("24 hours")))
+                return new RestorePointResult { Ok = false, Message = "Windows reported a restore point within the last 24 hours. No new point was confirmed. An earlier point may predate other changes." };
+            if (warning != null)
+                return new RestorePointResult { Ok = false, Message = "Windows did not confirm a new restore point. " + FirstLine(warning) };
             string detail = FirstLine(output);
             return new RestorePointResult { Ok = false, Message = "Windows could not create a restore point" + (detail.Length > 0 ? ": " + detail : " (error " + r.ExitCode + ").") };
         }

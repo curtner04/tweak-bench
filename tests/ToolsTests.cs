@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading;
 using TweakBench.Tools;
 
 namespace TweakBench.Tests
@@ -31,7 +30,6 @@ namespace TweakBench.Tests
             RepairCatalogChecks(t);
             RepairScripts(t);
             RepairVerdicts(t);
-            TempCleaning(t);
             ReviewFixes(t);
         }
 
@@ -430,25 +428,7 @@ namespace TweakBench.Tests
             foreach (var name in new[] { "VirtualMachinePlatform", "Microsoft-Windows-Subsystem-Linux", "Containers", "HypervisorPlatform", "Microsoft-Hyper-V-All" })
                 t.Check(!string.IsNullOrWhiteSpace(WindowsFeatures.Find(name).BreaksIfOff), name + " has a turn-off warning");
 
-            // Temp cleaning: ages and unsafe roots.
-            t.Equal(TimeSpan.FromDays(7), RepairTools.AgeFor(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")), "Windows Temp keeps files for 7 days");
-            t.Equal(TimeSpan.FromHours(24), RepairTools.AgeFor(t.TempFolder()), "other Temp folders use 24 hours");
-            string real = Path.Combine(t.TempFolder(), "realroot");
-            Directory.CreateDirectory(real);
-            string victim = Path.Combine(real, "old.tmp");
-            File.WriteAllBytes(victim, new byte[10]);
-            SetOld(victim, DateTime.UtcNow.AddDays(-30));
-            string link = Path.Combine(t.TempFolder(), "linkroot");
-            var mk = Cmd.RunPowerShell("cmd /c mklink /J " + Cmd.PsQuote(link) + " " + Cmd.PsQuote(real), 20000);
-            if (Directory.Exists(link))
-            {
-                var r = RepairTools.CleanTemp(new[] { link }, DateTime.UtcNow.AddHours(-24), true, CancellationToken.None);
-                t.Equal(0, r.Files, "a Temp root that is a junction is not cleaned");
-                t.Check(File.Exists(victim), "the junction target is untouched");
-                t.Check(!RepairTools.IsSafeTempRoot(link), "a junction is not a safe Temp root");
-                try { Directory.Delete(link, false); } catch (Exception) { }
-            }
-            t.Check(!RepairTools.IsSafeTempRoot(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), "the profile folder is not a Temp root");
+            t.Equal("Storage Lens", RepairTools.Task(RepairKind.ReviewTemp).Button, "Temp leads to an inspection, never an age-only cleanup");
         }
 
         // ---- repair ----
@@ -461,7 +441,7 @@ namespace TweakBench.Tests
                 t.Check(RepairTools.Groups.Contains(task.Group), task.Kind + " is in a known group");
                 t.Check(!string.IsNullOrWhiteSpace(task.Description), task.Kind + " has a description");
             }
-            foreach (var kind in new[] { RepairKind.ResetWindowsUpdate, RepairKind.ResetNetwork, RepairKind.ComponentCleanup, RepairKind.Sfc, RepairKind.DismRestoreHealth, RepairKind.ClearTemp, RepairKind.RestartExplorer })
+            foreach (var kind in new[] { RepairKind.ResetWindowsUpdate, RepairKind.ResetNetwork, RepairKind.ComponentCleanup, RepairKind.Sfc, RepairKind.DismRestoreHealth, RepairKind.RestartExplorer })
                 t.Check(!string.IsNullOrWhiteSpace(RepairTools.Task(kind).Confirm), kind + " asks for confirmation");
             t.Check(RepairTools.Tasks.Count(x => x.Kind == RepairKind.Sfc && x.Long) == 1, "SFC is a long task");
 
@@ -509,63 +489,5 @@ namespace TweakBench.Tests
             t.Check(!RepairOutput.SummarizeDism(740, false).Ok, "dism 740 is a failure");
         }
 
-        static void TempCleaning(T t)
-        {
-            string root = t.TempFolder();
-            DateTime now = DateTime.UtcNow;
-            DateTime old = now.AddDays(-3);
-            string oldFile = Path.Combine(root, "old.tmp");
-            string newFile = Path.Combine(root, "new.tmp");
-            File.WriteAllBytes(oldFile, new byte[1000]);
-            File.WriteAllBytes(newFile, new byte[500]);
-            SetOld(oldFile, old);
-            string oldDir = Path.Combine(root, "olddir");
-            Directory.CreateDirectory(oldDir);
-            string nested = Path.Combine(oldDir, "nested.tmp");
-            File.WriteAllBytes(nested, new byte[2000]);
-            SetOld(nested, old);
-            Directory.SetLastWriteTimeUtc(oldDir, old);
-            string mixedDir = Path.Combine(root, "mixed");
-            Directory.CreateDirectory(mixedDir);
-            string keep = Path.Combine(mixedDir, "keep.tmp");
-            File.WriteAllBytes(keep, new byte[10]);
-            string lockedFile = Path.Combine(mixedDir, "locked.tmp");
-            File.WriteAllBytes(lockedFile, new byte[300]);
-            SetOld(lockedFile, old);
-            Directory.SetLastWriteTimeUtc(mixedDir, old);
-
-            DateTime cutoff = now.AddHours(-24);
-            var scan = RepairTools.CleanTemp(new[] { root }, cutoff, false, CancellationToken.None);
-            t.Equal(3, scan.Files, "scan finds the three old files");
-            t.Equal(3300L, scan.Bytes, "scan adds up their sizes");
-            t.Check(File.Exists(oldFile) && File.Exists(nested), "scanning deletes nothing");
-
-            using (var held = new FileStream(lockedFile, FileMode.Open, FileAccess.Read, FileShare.None))
-            {
-                var done = RepairTools.CleanTemp(new[] { root }, cutoff, true, CancellationToken.None);
-                t.Equal(2, done.Files, "locked files are skipped");
-                t.Equal(3000L, done.Bytes, "bytes freed exclude the locked file");
-                t.Check(done.Skipped >= 1, "the skipped file is counted");
-            }
-            t.Check(!File.Exists(oldFile), "old file is gone");
-            t.Check(File.Exists(newFile), "new file stays");
-            t.Check(!Directory.Exists(oldDir), "an old folder that became empty is removed");
-            t.Check(Directory.Exists(mixedDir) && File.Exists(keep) && File.Exists(lockedFile), "a folder with newer or locked files stays");
-            t.Check(Directory.Exists(root), "the root folder itself stays");
-
-            var cancelled = new CancellationTokenSource(); cancelled.Cancel();
-            var none = RepairTools.CleanTemp(new[] { root }, cutoff, true, cancelled.Token);
-            t.Equal(0, none.Files, "a cancelled run deletes nothing");
-            var driveRoot = RepairTools.CleanTemp(new[] { Path.GetPathRoot(root) }, DateTime.UtcNow.AddYears(1), false, CancellationToken.None);
-            t.Equal(0, driveRoot.Files, "a drive root is never cleaned");
-            t.Check(RepairTools.DescribeTemp(new TempCleanResult { Bytes = 2048, Files = 2 }, true).StartsWith("Freed 2 KB"), "freed message");
-        }
-
-        static void SetOld(string file, DateTime old)
-        {
-            File.SetCreationTimeUtc(file, old);
-            File.SetLastWriteTimeUtc(file, old);
-            File.SetLastAccessTimeUtc(file, old);
-        }
     }
 }

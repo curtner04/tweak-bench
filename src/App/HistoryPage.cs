@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
 using TweakBench.Core;
+using TweakBench.Tools;
 
 namespace TweakBench.App
 {
@@ -31,13 +32,13 @@ namespace TweakBench.App
 
         public override string Id { get { return "history"; } }
         public override string Title { get { return "History"; } }
-        public override string Subtitle { get { return "Everything Tweak Bench changed, with the exact previous values saved so each change can be undone."; } }
+        public override string Subtitle { get { return "Review recorded tweaks, undo eligible changes or save a snapshot of current settings."; } }
         public override string Glyph { get { return Icons.History; } }
 
         protected override FrameworkElement Build()
         {
             var root = new StackPanel();
-            var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+            var tabs = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
             tabChanges = new RadioButton { Content = "Changes", GroupName = "historyTabs", IsChecked = true };
             tabProfiles = new RadioButton { Content = "Profiles", GroupName = "historyTabs" };
             Ui.Style(tabChanges, "TabBtn"); Ui.Style(tabProfiles, "TabBtn");
@@ -45,6 +46,11 @@ namespace TweakBench.App
             tabProfiles.Checked += (s, e) => { showProfiles = true; Rebuild(); };
             tabs.Children.Add(tabChanges);
             tabs.Children.Add(tabProfiles);
+            var save = Ui.Button("Save snapshot…", SaveSnapshot, "Ghost",
+                "Read current tweak states into a new text file. No names, paths or raw values. Settings may be sensitive. Review before sharing.");
+            save.Margin = new Thickness(10, 0, 0, 0);
+            save.IsEnabled = !Ctx.IsDemo;
+            tabs.Children.Add(save);
             root.Children.Add(tabs);
             root.Children.Add(host);
             Rebuild();
@@ -52,6 +58,48 @@ namespace TweakBench.App
         }
 
         public override void Shown() { Rebuild(); }
+
+        bool ReadyForHistory()
+        {
+            if (Ctx.UpdatePending || Ctx.IsBusy || model.Computing)
+            {
+                Ctx.SetStatus("Wait for the current task or refresh to finish, then try again.", true);
+                return false;
+            }
+            if (!string.IsNullOrEmpty(Ctx.Engine.WrongUserReason) || (!Ctx.IsDemo && !LensCleanup.SameSessionUser()))
+            {
+                Ctx.SetStatus("Cannot verify the desktop account. Reopen Tweak Bench as the signed-in user before saving a snapshot or using Undo.", true);
+                return false;
+            }
+            return true;
+        }
+
+        void SaveSnapshot()
+        {
+            if (Ctx.IsDemo || !ReadyForHistory()) return;
+            var dialog = new SaveFileDialog
+            {
+                Title = "Save current tweak states to a new file",
+                Filter = "Tweak Bench snapshot (*.txt)|*.txt",
+                DefaultExt = ".txt",
+                FileName = "Tweak Bench " + DateTime.Now.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture) + ".txt",
+                OverwritePrompt = false
+            };
+            if (dialog.ShowDialog(Ctx.Window) != true) return;
+            string path = dialog.FileName;
+            if (System.IO.File.Exists(path))
+            {
+                Ctx.SetStatus("That file already exists. Choose a new name to keep both snapshots.", true);
+                return;
+            }
+            if (!ReadyForHistory()) return;
+            Ctx.RunInBackground("Saving settings snapshot", () =>
+            {
+                var reader = new Engine(Ctx.System, null);
+                SettingsSnapshot.SaveNew(path, reader.Status);
+            }, () => Ctx.SetStatus("Snapshot saved. Only current tweak states are included. Review before sharing."));
+        }
+
         public override void TweaksChanged()
         {
             // Rebuilding would close the "Details" a reader opened, so only do it when the history itself changed.
@@ -64,7 +112,7 @@ namespace TweakBench.App
         {
             int undone = 0, entries = 0;
             foreach (HistoryBatch b in Ctx.History.Batches) foreach (HistoryEntry e in b.Entries) { entries++; if (e.UndoneUtc != null) undone++; }
-            return Ctx.History.Batches.Count + ":" + entries + ":" + undone + ":" + Ctx.IsElevated;
+            return Ctx.History.Batches.Count + ":" + entries + ":" + undone + ":" + Ctx.IsElevated + ":" + Ctx.Engine.WrongUserReason;
         }
 
         void Rebuild()
@@ -98,11 +146,11 @@ namespace TweakBench.App
                 var g = Ui.Glyph(Icons.History, 30, "Muted");
                 g.HorizontalAlignment = HorizontalAlignment.Center;
                 empty.Children.Add(g);
-                var t = Ui.Text("No changes yet", "Text", true, 15);
+                var t = Ui.Text("No recorded tweaks yet", "Text", true, 15);
                 t.Margin = new Thickness(0, 10, 0, 4);
                 t.HorizontalAlignment = HorizontalAlignment.Center;
                 empty.Children.Add(t);
-                var p = Ui.Para("When you apply tweaks, each change is listed here with the values it replaced. You can undo any of them.", "Muted");
+                var p = Ui.Para("When you apply tweaks, History shows saved values and offers Undo where available. A snapshot records switch states for comparison only.", "Muted");
                 p.TextAlignment = TextAlignment.Center;
                 p.MaxWidth = 460;
                 empty.Children.Add(p);
@@ -168,7 +216,7 @@ namespace TweakBench.App
             var text = new StackPanel();
             Grid.SetColumn(text, 1);
             // The action is a small label next to the title, so a title such as "Turn off the advertising ID" never reads "Turned on: Turn off...".
-            string action = entry.Action == "on" ? (entry.Ok ? "Turned on" : "Turn on") : entry.Action == "off" ? (entry.Ok ? "Turned off" : "Turn off") : entry.Action == "undo" ? "Undone" : entry.Action;
+            string action = entry.Action == "on" ? (entry.Ok ? "Turned on" : "Turn on") : entry.Action == "off" ? (entry.Ok ? "Turned off" : "Turn off") : entry.Action == "undo" ? (entry.Ok ? "Undone" : "Undo failed") : entry.Action;
             var titleRow = new WrapPanel { Orientation = Orientation.Horizontal };
             Border pill = ReviewDialog.ActionPill(action, entry.Ok && entry.Action == "on");
             pill.Margin = new Thickness(0, 0, 10, 0);
@@ -240,6 +288,7 @@ namespace TweakBench.App
 
         void UndoEntry(HistoryBatch batch, HistoryEntry entry)
         {
+            if (!ReadyForHistory() || !Ui.Confirm(Ctx.Window, "Undo \"" + entry.Title + "\"?\n\nRestoring recorded values can overwrite newer changes. Only values saved in History can be restored.") || !ReadyForHistory()) return;
             Tweak t = Catalog.Find(entry.TweakId);
             ItemResult result = null;
             Ctx.RunInBackground("Undoing a change", () =>
@@ -261,8 +310,9 @@ namespace TweakBench.App
 
         void UndoBatch(HistoryBatch batch)
         {
+            if (!ReadyForHistory()) return;
             int n = batch.Entries.Count(e => e.CanUndo && Ctx.Engine.CannotUndo(batch, e) == null);
-            if (!Ui.Confirm(Ctx.Window, "Undo " + n + (n == 1 ? " change" : " changes") + " from \"" + batch.Label + "\"?\n\nEach one goes back to the value it had before."))
+            if (!Ui.Confirm(Ctx.Window, "Undo " + n + (n == 1 ? " change" : " changes") + " from \"" + batch.Label + "\"?\n\nRestoring recorded values can overwrite newer changes. Only values saved in History can be restored.") || !ReadyForHistory())
                 return;
             List<ItemResult> results = null;
             Ctx.RunInBackground("Undoing a batch", () =>

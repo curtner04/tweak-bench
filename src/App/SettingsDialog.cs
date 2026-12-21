@@ -6,7 +6,7 @@ using TweakBench.Core;
 
 namespace TweakBench.App
 {
-    /// <summary>Settings: theme, restore point before applying, ask for administrator rights, show advanced tweaks, check for updates. Changes apply and save at once.</summary>
+    /// <summary>Settings for appearance, closing, safety, advanced tweaks and updates. Changes apply and save at once.</summary>
     public sealed class SettingsDialog
     {
         public readonly Window Window;
@@ -36,6 +36,16 @@ namespace TweakBench.App
             }
             stack.Children.Add(themes);
 
+            stack.Children.Add(Caption("When I click X"));
+            var closeApp = new RadioButton { GroupName = "closeAction", Content = "Close Tweak Bench", IsChecked = !s.MinimizeToTrayOnClose, Margin = new Thickness(0, 0, 26, 4) };
+            var useTray = new RadioButton { GroupName = "closeAction", Content = "Minimize to the system tray", IsChecked = s.MinimizeToTrayOnClose, Margin = new Thickness(0, 0, 0, 4) };
+            closeApp.Checked += (a, b) => { if (s.MinimizeToTrayOnClose) { s.MinimizeToTrayOnClose = false; changed(); } };
+            useTray.Checked += (a, b) => { if (!s.MinimizeToTrayOnClose) { s.MinimizeToTrayOnClose = true; changed(); } };
+            stack.Children.Add(new WrapPanel { Children = { closeApp, useTray } });
+            var trayHelp = Ui.Para("Click the tray icon to restore Tweak Bench. Right-click it to exit.", "Muted", 12);
+            trayHelp.Margin = new Thickness(0, 3, 0, 20);
+            stack.Children.Add(trayHelp);
+
             // Safety
             stack.Children.Add(Caption("Safety"));
             stack.Children.Add(Option("Create a restore point before applying changes", "Needs administrator rights. You can still untick it in the review window.", s.RestorePointFirst, v => { s.RestorePointFirst = v; changed(); }));
@@ -51,7 +61,7 @@ namespace TweakBench.App
             var updatesCaption = Caption("Updates");
             updatesCaption.Margin = new Thickness(0, 6, 0, 8);
             stack.Children.Add(updatesCaption);
-            stack.Children.Add(Option("Check for a new version when Tweak Bench opens", "Asks GitHub whether a newer Tweak Bench is available and offers Update now, which installs it and reopens Tweak Bench. Only for a copy installed with TB-Setup.exe. Nothing is installed without your click.", s.CheckForUpdates, v => { s.CheckForUpdates = v; changed(); }));
+            stack.Children.Add(Option("Check for a new version when Tweak Bench opens", "Installed copies check GitHub for updates. Choose Update now to download and verify the file, install it and reopen Tweak Bench. Nothing installs without your click.", s.CheckForUpdates, v => { s.CheckForUpdates = v; changed(); }));
 
             // Data
             var dataCaption = Caption("Your data");

@@ -1,7 +1,7 @@
 # Tweak Bench
 
-Windows power-user tweaks explained in plain English, with live status, a review step before anything changes, and exact
-undo. It is in the spirit of Chris Titus Tech's WinUtil, built to be easy to follow.
+Check what is running on Windows, see which settings are active and review tweaks before applying them. History lets
+you restore recorded tweaks on the same PC. Separate tools help you investigate slowdowns, network drops and disk use.
 
 **Tweak Bench never restarts your PC.** When a change needs a restart, sign-out or File Explorer restart, it says so and
 leaves the timing to you.
@@ -11,11 +11,14 @@ leaves the timing to you.
 [**Download Tweak Bench for Windows**](https://github.com/curtner04/tweak-bench-downloads/releases/latest/download/TB-Setup.exe)
 (64-bit Windows 11) · [release history](https://github.com/curtner04/tweak-bench-downloads/releases)
 
-The installer puts Tweak Bench in your user profile without asking for administrator rights; Tweak Bench itself asks when it
-opens. If the link says "Not Found", the first installer has not been published yet.
+The installer puts Tweak Bench in your user profile. From 1.19.0, new profiles open with standard rights.
+Choose **Run as administrator** for system-wide changes. Upgrading preserves your startup preference.
 
-From 1.12.0 an installed Tweak Bench checks for a new version when it opens and offers **Update now**, which installs it silently
-and reopens Tweak Bench (Settings > Updates turns this off). Older versions do not check: run the latest TB-Setup.exe once over them.
+From 1.12.0, installed copies check GitHub on startup. **Settings → Updates** turns this off. Choose **Update now**
+to download the installer, close Tweak Bench, install the update and reopen the app. From 1.19.0, the download must match
+the version, exact byte count and SHA-256 checksum in the [release record](https://raw.githubusercontent.com/curtner04/tweak-bench-downloads/main/latest.json).
+The record and installer both come from the same GitHub repository. A checksum verifies consistency with that record.
+It does not establish the identity of a Windows publisher.
 
 ## How it works
 
@@ -25,11 +28,36 @@ and reopens Tweak Bench (Settings > Updates turns this off). Older versions do n
 2. **Flip the switches.** Nothing changes yet. Your choices wait in the bar at the bottom of the window ("N changes ready").
    Presets (Recommended basics, Privacy, Gaming & performance, Clean & quiet desktop) pick a set for you.
 3. **Review and apply.** The review lists exactly what will be turned on or off, offers a System Restore point first, then
-   shows the result of each change. **History** saves the exact previous values of every change, so you can undo one change
-   or a whole batch at any time.
+   shows the result of each change. **History** saves previous values for recorded tweaks and can undo eligible changes
+   individually or as a batch. App removal, permanent file deletion and repair tools have separate effects outside History.
 
-Start with **Start here**: the highlighted card is **Ask me before installing updates**. Windows then downloads updates but waits
-for you to install them, so it does not restart for them on its own; install once a month and restart right after.
+For a first look, open **Start here**. Check the current state of a setting, expand **What it changes** and review the risk
+badge. Or open **What's using my PC** to see which apps are using the most resources without changing a setting.
+
+### Help and privacy
+
+Open **Safety, privacy and support** from **Start here** or the **⋯** menu. **Copy summary** includes only the app
+version, installation type, Windows build and access level. It sends nothing. The [GitHub issue tracker](https://github.com/curtner04/tweak-bench/issues)
+is public. Describe the steps, expected behavior and the actual result. Leave out private screenshots, paths and raw logs.
+
+Settings, history and profiles stay under `%LOCALAPPDATA%\Tweak Bench\data`. Local logs can contain app names and paths.
+The optional network monitor and resource recorder can run while the window is closed. Disable them on their respective pages.
+App downloads use package sources. Network tests and monitoring contact external services, and stress tests can use hundreds
+of MB. See **Network health** and **What's using my PC** below for details.
+
+**History → Save snapshot…** reads the current tweak IDs and states into a new local text file. Choose an unused filename.
+No automatic upload occurs. The file omits account and PC names, paths, raw values and staged choices. Settings can still
+be sensitive, so review it before sharing. Snapshots are for comparison. Use a saved profile to reapply settings.
+For a before and after comparison, capture the same PC, Windows account, access level and app version.
+In 1.19.1, History checks the desktop account before export and Undo. If verification fails, reopen as the signed-in user.
+
+### What the X button does
+
+Open **⋯ → Settings → When I click X**. Choose **Close Tweak Bench** (the default) or **Minimize to the system tray**. The choice applies immediately and travels with the rest of your configuration.
+
+In tray mode, clicking X hides the same window while work continues. Click the Tweak Bench icon near the clock (look under **Show hidden icons** if needed), right-click it and choose **Restore Tweak Bench**, or open Tweak Bench again. If Windows cannot register the icon, the window stays accessible.
+
+Use **⋯ → Exit Tweak Bench** or right-click the tray icon and choose **Exit Tweak Bench** to quit. Alt+F4 also exits. The usual busy-work checks still apply. Independently configured background monitors keep their own settings.
 
 ## Pages
 
@@ -44,16 +72,36 @@ for you to install them, so it does not restart for them on its own; install onc
 | System & desktop (13 + pop-up position) | Notification pop-up position (put pop-ups anywhere on any screen), dark mode, accessibility shortcut pop-ups, Num Lock, sign-in status messages, crash screen details, snapping and other everyday settings |
 | Network (4 + DNS) | DNS provider for all connected adapters (with undo), Teredo, IPv4 preference, LLMNR |
 | Background services (6) | Optional services many people never use (Advanced ones are hidden until you turn on "Show advanced tweaks") |
+| Storage Lens | Expandable folder sizes, largest files, installed apps and games, review groups, duplicate and reference checks, selective cleanup and before/after measurements |
 | Remove built-in apps | A curated list of removable inbox and Store apps with what each one is; removal for your account, optionally for new accounts too |
 | Install apps | About 100 popular apps through winget, with installed status, "Check for updates" and "Update everything" |
 | Windows features | Windows Sandbox, Hyper-V, WSL, .NET 3.5, SMB 1.0 and other optional features, enabled or disabled with DISM (no automatic restart) |
-| Repair & tools | System File Checker, DISM repair and clean-up, Windows Update reset, network reset, DNS flush, temporary files, restore point, File Explorer restart, and 27 classic Windows tools |
+| Repair & tools | System File Checker, DISM repair and clean-up, Windows Update reset, network reset, DNS flush, temporary file review, restore point, File Explorer restart, and 27 classic Windows tools |
 | Event viewer | What Windows logged, in plain words: "What matters" (crashes, freezes, restarts that did not come back, hardware, graphics, disk and app problems, each explained with a likely cause and what to do), start-ups and shutdowns, and every event with filters |
 | Network health | Check my network: Wi-Fi signal and channel, router, internet and DNS tested separately, with where the trouble is and what to do, plus Windows' record of recent drops. Drop monitor: logs every drop and blip in the background with its likely cause, and compares before and after changes you mark. Double NAT check |
 | Diagnostics | Run diagnostic: graphics card (device status, NVIDIA sensors, driver resets and Xid errors), memory and processor load tests, drive health, battery wear, device problems and stability. Watch while you play: samples an NVIDIA card every second under load |
 | What's using my PC | Right now: apps (their processes added up) by processor, graphics card and memory use, with each card's power, plain findings and an End button. Timeline: an optional background recorder notes card power every second and the busiest apps every 5 seconds, so after a UPS alarm or a freeze you can look back at what ran; kept 30 days by default |
 | GPU power limit | Cap the most power each NVIDIA card may draw (per card or all cards at once, as a share of the default), with live draw, reset to default, and an optional start-up task that sets the limits again after a restart. Needs administrator rights; uses nvidia-smi from the NVIDIA driver |
-| History | Every change with its previous values, undo per change or per batch, and saved profiles |
+| History | Recorded tweaks, undo for eligible changes, local snapshots and saved profiles |
+
+**Install apps** and **Remove built-in apps** fit more columns as you widen the window. Select an app by clicking its entry or pressing Space on its checkbox.
+Hover for the package ID. On **Install apps**, filter by name, description or ID. Press Esc in the filter to show all apps again. Filtering keeps your selections.
+
+## Storage Lens
+
+Open **Tools → Storage Lens**. Select a drive or enter a local folder and press **Scan**. **All fixed drives** covers ready fixed volumes, skipping known duplicate drive letters. **Stop** keeps partial results. A scan reads metadata only. Standalone Storage Lens, its settings and snapshots stay independent.
+
+- **Folders** expands with **+**. Each bar shows the item's share of its parent by logical length. After scanning, an expanded folder lists the largest 5,000 immediate files from a fresh reading. Filters apply to the expanded tree. **Largest** searches the top 1,000 files per scan root. **Types** groups by extension. Select a row for paths and actions.
+- **Size on disk** adds a slower allocation check for compressed and sparse files. It counts a hard-linked identity once per root and excludes linked names from review. Fast mode counts every name and reports logical lengths. Both skip reparse points, cloud placeholders, unsafe paths and inaccessible entries. Inspect **Issues** for gaps. Drive totals can also include filesystem metadata, alternate streams and snapshots. Sizes use 1,024 bytes per KB.
+- **Review** ranks groups by estimated space on disk, using logical length in fast mode. Each classified file contributes to one group. A parent group excludes files attributed to a child group. Check generated caches separately from profiles, saves, engines and source assets. A missing installed name cannot establish that an app is gone. **Repair & tools** now sends Temp review here because even old files can hold active virtual machines.
+- **Apps & games → Load apps** reads uninstall registrations, local Steam and Epic manifests, Steam play records, running process paths and Explorer activity. A process can be a helper. Explorer activity is inconclusive and a file date gives no last-use evidence. Reported sizes may overlap. Use the official launcher or Windows Installed apps after checking saves and shared dependencies. Tweak Bench never runs a discovered uninstall command.
+- **Checks** lists models, possible automated captures, crops and manual or uncertain images. **Check duplicates** reads equal-size candidates in full and compares SHA-256. This covers recognized models and eligible large files of at least 100 MB. Equal content at read time can still be required in two locations. Reconfigure and test each consumer before moving a copy.
+- **Check references** looks for filenames in local files you choose, including databases and journals, settings, manifests and project indexes. It searches uncompressed UTF-8 and UTF-16LE text, including strings in database pages. Matches can be stale or ambiguous. Locked files, encoding, compression, references by ID and unselected sources can hide dependencies. An empty result never clears a file for removal.
+- **Cleanup** starts with nothing selected. Check individual files and choose **Preview selection**. Only standard per-user npm SHA-512 cache blobs and Windows process crash dumps on fixed NTFS volumes can qualify. Preview reads the selected content. Files must be at least 24 hours old by creation and write time, exclusively accessible, owned by the signed-in user and free of extra links, alternate streams and unsafe attributes. Redirected and nonstandard locations can be skipped. Stop npm tasks first. Keep evidence for support and any packages you need offline.
+- **Remove permanently…** asks again, then rechecks each approved path, identity, metadata and content and removes the file through the verified handle. **This bypasses the Recycle Bin and has no undo.** Stop keeps remaining files. The report separates removed, skipped, kept and unconfirmed outcomes. It shows known logical lengths, allocation and actual free-space readings before and after. Concurrent writes and delayed filesystem changes prevent exact attribution. Copied reports include local paths.
+- For external actions, click **Measure changes**, use the official manager, then click **Compare now**. This compares volume free space, bin bytes and bin item counts. It cannot count files removed by another app. Recycled files still occupy space. Tweak Bench never empties the bin.
+
+Scans, selections, app records, checks and the last cleanup report stay in memory for this session. No additional configuration or credentials are saved. Review tracks up to 30,000 groups, the largest 10,000 cleanup candidates, and up to 100,000 candidates each for hashing and references. Scan a smaller folder when a limit is reported.
 
 ## Diagnostics
 
@@ -68,6 +116,8 @@ Drive wear and temperature need administrator rights. Command line: `"Tweak Benc
 **What's using my PC** (under Tools) has two tabs. **Right now** reads every process every 2 seconds (the same counters Task Manager uses,
 no administrator rights) and adds each app's processes up: processor share of the whole CPU, graphics (the busiest engine of the busiest card,
 with which card), private memory and video memory, plus each NVIDIA card's power draw and load from NVML (nvml.dll, part of the NVIDIA driver).
+Click a column heading or use Tab and Enter to sort. Click it again to reverse the arrow. The first 25 apps follow this order as readings change.
+**Show every app** removes the limit. In **Timeline**, the list for a selected moment can be sorted separately.
 **End** closes an app's processes after asking; parts of Windows are never offered.
 
 **Timeline** shows what the background recorder saw. It runs `"Tweak Bench.exe" --resource-recorder` without a window or administrator rights,
@@ -174,8 +224,8 @@ Limits:
 
 ## Administrator rights
 
-Tweak Bench asks for administrator rights when it opens. Say no and it opens anyway: settings for your own account still
-work, and system-wide ones are shown read-only with a **Run as administrator** button. You can turn the prompt off in Settings.
+Choose **Run as administrator** to change system-wide settings. In **Settings**, you can ask for administrator rights on
+startup. If you decline, your own settings still work and system-wide settings remain read-only.
 
 ## Profiles and moving to a new PC
 
@@ -188,12 +238,19 @@ password-encrypted archive. It does not copy the Windows settings themselves: on
 My setup (automatic) > Review & apply**. Undo of old history entries only works on the PC where they were made. Removed apps,
 installed apps and Windows features are not repeated automatically.
 
+From 1.19.1, in-app transfer waits for the drop monitor and resource recorder to close. When ready, switch them off
+in **Network health** and **What's using my PC**. Turn them on again after transfer where needed. A failed save stops
+restart, elevation or transfer and leaves the window open.
+
 ## Safety
 
-- Every change saves the exact previous state first, and a tweak that fails part-way is put back as it was.
+- A restore point warning can mean Windows did not make a new point. Cancel if you need one before proceeding.
+- Undo may overwrite later changes. It can only restore recorded values. If rollback fails, pause and review the error.
+  History cannot undo a failed entry. Check your backup or recovery options before continuing.
+- Before applying a tweak, Tweak Bench captures its previous state. If part of the operation fails, check the rollback result.
 - Turning a tweak off restores the values from before Tweak Bench changed it, or the Windows default when there is no history.
-- Nothing weakens Windows security: Defender, SmartScreen, UAC, the firewall and Windows Update itself are never turned off.
-- Repairs that reset or delete something ask first; the Windows Update reset renames folders instead of deleting them.
+- Review the risk badge and details for each tweak. Leave advanced options off unless you understand the tradeoffs.
+- Repairs that reset or delete something ask first. The Windows Update reset renames folders instead of deleting them.
 - Restart waits while a change, repair or install is running, and never runs an installer.
 
 ## Command line
@@ -222,6 +279,9 @@ installed apps and Windows features are not repeated automatically.
   folder next to `Build.ps1`. They are not part of this repository, so a fresh clone does not build on its own yet.
 - `tests\Test.ps1` builds and runs the tests in a temporary folder. Tests use an in-memory PC; the only real writes are a
   private `HKCU\Software\TweakBench.SelfTest` key that the registry test deletes again.
+- Run `powershell -NoProfile -STA -File tests\TrayUi.ps1` after building to test close and restore behavior on a private desktop. The shell icon, tray menu and replacement launches are simulated.
+- Run `powershell -NoProfile -STA -File tests\LensUi.ps1` after building for the off-screen Storage Lens smoke test. It uses a private fixture and never shows a window. The headless cleanup suite removes only its own synthetic files.
+- Run `powershell -NoProfile -STA -File tests\CatalogUi.ps1` and `powershell -NoProfile -STA -File tests\ResourceUi.ps1` to check the app lists and sortable resource headings with off-screen demo data.
 - Installers are made only by the 4:00 AM Daily App Installer Queue (`C:\dev\App Maintenance`, app code **TB**).
 - `DESIGN.md` describes the architecture, catalog rules and file layout.
 

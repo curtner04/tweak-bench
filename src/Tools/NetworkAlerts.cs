@@ -136,7 +136,7 @@ namespace TweakBench.Tools
         const int NiifInfo = 1, NiifWarning = 2;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        struct NotifyIconData
+        internal struct NotifyIconData
         {
             public int cbSize;
             public IntPtr hWnd;
@@ -152,7 +152,7 @@ namespace TweakBench.Tools
             public IntPtr hBalloonIcon;
         }
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIcon(int message, ref NotifyIconData data);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] internal static extern bool Shell_NotifyIcon(int message, ref NotifyIconData data);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern IntPtr CreateWindowEx(int exStyle, string className, string name, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
         [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);

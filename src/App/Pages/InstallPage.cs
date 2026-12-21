@@ -12,7 +12,7 @@ using TweakBench.Tools;
 namespace TweakBench.App
 {
     /// <summary>Install apps: a curated winget list with live installed status, updates, and live output.</summary>
-    public sealed class InstallPage : PageBase
+    public sealed class InstallPage : PageBase, IHeaderActions
     {
         sealed class Row
         {
@@ -25,7 +25,7 @@ namespace TweakBench.App
 
         readonly List<Row> rows = new List<Row>();
         readonly Dictionary<string, Border> groupCards = new Dictionary<string, Border>();
-        TextBlock countText, statusText;
+        TextBlock countText, statusText, noMatches;
         Button installButton, checkButton, updateAllButton, refreshButton;
         TextBox search;
         StackPanel resultHost, updatesHost;
@@ -37,38 +37,47 @@ namespace TweakBench.App
         public InstallPage(UiContext ctx) : base(ctx) { }
         public override string Id { get { return "install"; } }
         public override string Title { get { return "Install apps"; } }
-        public override string Subtitle { get { return "Install popular free apps in one go, and keep them up to date."; } }
+        public override string Subtitle { get { return "Review your selection before winget downloads the apps from their publishers."; } }
+        public FrameworkElement HeaderActions { get { return search; } }
         public override string Glyph { get { return ""; } }
 
         protected override FrameworkElement Build()
         {
             var root = new StackPanel();
-            root.Children.Add(ToolsUi.Intro("Tick the apps you want and press Install. Tweak Bench uses winget, the package manager built into Windows, to download "
-                + "each app from its publisher. You see exactly what will be installed before anything starts."));
 
-            statusText = Ui.Text("", "Muted", false, 12);
+            statusText = Ui.Text("", "Muted", false, 12, true);
             countText = Ui.Text("", "Text", true);
             installButton = Ui.Button("Install selected apps", ReviewAndInstall, "Primary");
             checkButton = Ui.Button("Check for updates", CheckUpdates, "Ghost", "Lists installed apps that have a newer version");
             updateAllButton = Ui.Button("Update everything", UpdateAll, "Ghost", "Updates every app winget knows about");
             refreshButton = Ui.Button("Check again", () => Scan(true), "Ghost", "Looks at which of these apps are installed right now");
-            root.Children.Add(ToolsUi.Toolbar(installButton, countText, checkButton, updateAllButton, refreshButton, statusText));
+            root.Children.Add(AppCatalog.Toolbar(installButton, countText, checkButton, updateAllButton, refreshButton, statusText));
 
             resultHost = new StackPanel();
             root.Children.Add(resultHost);
             run = new LiveRun(Ctx, 240);
             run.RunningChanged += UpdateState;
-            root.Children.Add(run.Panel);
             updatesHost = new StackPanel();
-            root.Children.Add(updatesHost);
+            if (!Ctx.IsDemo)
+            {
+                root.Children.Add(run.Panel);
+                root.Children.Add(updatesHost);
+            }
 
-            search = Ui.Style(new TextBox { ToolTip = "Type to filter the list by name or description" }, "Search");
-            search.Margin = new Thickness(0, 0, 0, 12);
-            search.TextChanged += (s, e) => ApplyFilter();
-            var searchLabel = Ui.Text("Filter the list", "Muted", false, 12);
-            searchLabel.Margin = new Thickness(2, 0, 0, 4);
-            root.Children.Add(searchLabel);
-            root.Children.Add(search);
+            search = Ui.Style(new TextBox { Width = 230, Tag = "Filter apps", ToolTip = "Filter by name, description or winget ID" }, "Search");
+            System.Windows.Automation.AutomationProperties.SetName(search, "Filter apps");
+            search.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == System.Windows.Input.Key.Escape) { search.Clear(); e.Handled = true; }
+            };
+            search.TextChanged += (s, e) =>
+            {
+                ApplyFilter();
+                root.BringIntoView(new Rect(0, 0, 1, 1));
+            };
+            noMatches = Ui.Para("No apps match this filter. Press Esc in the filter box to clear it.");
+            noMatches.Visibility = Visibility.Collapsed;
+            root.Children.Add(noMatches);
 
             var pending = new HashSet<string>(Ctx.Settings.PendingInstall ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
             loading = true;
@@ -78,14 +87,14 @@ namespace TweakBench.App
                 foreach (var app in WingetCatalog.All.Where(a => a.Category == category))
                 {
                     var row = new Row { App = app, StatusHost = new ContentControl { Content = ToolsUi.StatusPill("Checking...", "muted") } };
-                    row.Container = ToolsUi.CheckRow(out row.Box, app.Name, app.Description, app.Id, row.StatusHost);
+                    row.Container = AppCatalog.Choice(out row.Box, app.Name, app.Description, app.Id, row.StatusHost);
                     row.Box.IsChecked = pending.Contains(app.Id);
                     row.Box.Checked += (s, e) => { SavePending(); UpdateState(); };
                     row.Box.Unchecked += (s, e) => { SavePending(); UpdateState(); };
                     rows.Add(row);
                     groupRows.Add(row.Container);
                 }
-                var card = ToolsUi.GroupCard(category, null, groupRows);
+                var card = AppCatalog.Group(category, null, groupRows);
                 groupCards[category] = card;
                 root.Children.Add(card);
             }
@@ -93,6 +102,9 @@ namespace TweakBench.App
 
             if (Ctx.IsDemo)
             {
+                // Keep sample output available below the catalog so demo opens like a fresh session.
+                root.Children.Add(run.Panel);
+                root.Children.Add(updatesHost);
                 wingetKnown = true; wingetPath = "winget";
                 statusText.Text = "winget is ready.";
                 ApplyInstalled(DemoInstalled());
@@ -164,6 +176,7 @@ namespace TweakBench.App
                 }
                 groupCards[group].Visibility = any ? Visibility.Visible : Visibility.Collapsed;
             }
+            noMatches.Visibility = groupCards.Values.Any(c => c.Visibility == Visibility.Visible) ? Visibility.Collapsed : Visibility.Visible;
         }
 
         // ---- installed status ----

@@ -160,6 +160,36 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <!-- The catalog needs a bounded content column for wrapped guidance, and the whole cell is clickable. -->
+  <Style x:Key="AppChoice" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <Border x:Name="Cell" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6" Padding="6,5">
+     <Grid>
+      <Border x:Name="Box" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,1,0,0"
+              CornerRadius="4" BorderThickness="1.5" BorderBrush="{DynamicResource Muted}" Background="{DynamicResource Input}">
+       <Path x:Name="Tick" Data="M3.5,9 L7,12.5 L13.5,5" Stroke="{DynamicResource AccentFg}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"/>
+      </Border>
+      <ContentPresenter Margin="26,0,0,0"/>
+     </Grid>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Cell" Property="Background" Value="{DynamicResource Card2}"/></Trigger>
+     <Trigger Property="IsChecked" Value="True">
+      <Setter TargetName="Cell" Property="Background" Value="{DynamicResource Selected}"/>
+      <Setter TargetName="Box" Property="Background" Value="{DynamicResource Accent}"/>
+      <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+      <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+     </Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Cell" Property="BorderBrush" Value="{DynamicResource AccentText}"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False">
+      <Setter TargetName="Box" Property="Opacity" Value="0.35"/>
+      <Setter TargetName="Cell" Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+      <Setter Property="Cursor" Value="Arrow"/>
+     </Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="Switch" TargetType="CheckBox">
    <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
@@ -275,6 +305,56 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <!-- The virtualized storage list uses one keyboard-selectable row per result. -->
+  <Style x:Key="LensItem" TargetType="ListBoxItem">
+   <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+    <Border x:Name="Cell" Padding="10,7" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Border}" Background="Transparent">
+     <ContentPresenter/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Cell" Property="Background" Value="{DynamicResource Card2}"/></Trigger>
+     <Trigger Property="IsSelected" Value="True"><Setter TargetName="Cell" Property="Background" Value="{DynamicResource Selected}"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <DataTemplate x:Key="LensRow">
+   <StackPanel Margin="{Binding Indent}">
+    <Grid>
+     <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+     </Grid.ColumnDefinitions>
+     <CheckBox IsChecked="{Binding Chosen, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding CheckVisible}" Margin="0,0,4,0" VerticalAlignment="Center" AutomationProperties.Name="{Binding PathText}"/>
+     <Button Tag="expand" Content="{Binding Arrow}" Visibility="{Binding ExpandVisible}" Style="{StaticResource Small}" Width="32" Margin="0,0,10,0" ToolTip="Expand or collapse this folder"/>
+     <StackPanel Grid.Column="1" VerticalAlignment="Center">
+      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+      <TextBlock Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" FontSize="12"/>
+     </StackPanel>
+     <StackPanel Grid.Column="2" Margin="12,0" VerticalAlignment="Center" Visibility="{Binding BarVisible}">
+      <ProgressBar Width="86" Height="5" Minimum="0" Maximum="1" Value="{Binding Fraction, Mode=OneWay}"/>
+     </StackPanel>
+     <StackPanel Grid.Column="3" VerticalAlignment="Center" MinWidth="95">
+      <TextBlock Text="{Binding Size}" HorizontalAlignment="Right" FontWeight="SemiBold"/>
+      <TextBlock Text="{Binding Disk}" HorizontalAlignment="Right" Foreground="{DynamicResource Muted}" FontSize="12"/>
+     </StackPanel>
+    </Grid>
+    <StackPanel x:Name="Detail" Visibility="Collapsed" Margin="0,7,0,1">
+     <TextBlock Text="{Binding PathText}" Visibility="{Binding PathVisible}" TextWrapping="Wrap" Foreground="{DynamicResource AccentText}"/>
+     <TextBlock Text="{Binding Reason}" TextWrapping="Wrap" Margin="0,4,0,6"/>
+     <WrapPanel>
+      <Button Tag="open" Content="Open folder" Style="{StaticResource Small}" Visibility="{Binding OpenVisible}" Margin="0,0,8,2"/>
+      <Button Tag="copy" Content="Copy path" Style="{StaticResource Small}" Visibility="{Binding PathVisible}" Margin="0,0,8,2"/>
+      <Button Tag="action" Content="{Binding ActionLabel}" Style="{StaticResource Small}" Visibility="{Binding ActionVisible}" Margin="0,0,8,2"/>
+     </WrapPanel>
+    </StackPanel>
+   </StackPanel>
+   <DataTemplate.Triggers>
+    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type ListBoxItem}}}" Value="True">
+     <Setter TargetName="Detail" Property="Visibility" Value="Visible"/>
+    </DataTrigger>
+   </DataTemplate.Triggers>
+  </DataTemplate>
  </Window.Resources>
 
  <Grid x:Name="Shell"/>

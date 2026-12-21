@@ -109,10 +109,12 @@ namespace TweakBench.Core
         public bool ShowAdvanced;
         /// <summary>Create a System Restore point before applying a batch of changes.</summary>
         public bool RestorePointFirst = true;
-        /// <summary>Ask for administrator rights when Tweak Bench opens.</summary>
+        /// <summary>Legacy files without this field asked at startup. A new profile starts with standard rights.</summary>
         public bool AskForAdmin = true;
         /// <summary>"auto", "light" or "dark".</summary>
         public string Theme = "auto";
+        /// <summary>Keep the main window in the system tray when X is clicked. Existing and new installations default to closing.</summary>
+        public bool MinimizeToTrayOnClose;
         /// <summary>Tweak ids selected to turn on / off but not applied yet.</summary>
         public List<string> PendingOn = new List<string>();
         public List<string> PendingOff = new List<string>();
@@ -137,13 +139,15 @@ namespace TweakBench.Core
         /// <summary>How many days of resource recordings to keep (7 to 365).</summary>
         public int ResourceKeepDays = 30;
 
+        public static AppSettings NewProfile() { return new AppSettings { AskForAdmin = false }; }
+
         public static AppSettings Load() { return Load(Paths.SettingsFile); }
 
         /// <summary>Missing file: defaults. Unreadable file: throws, leaving the file untouched.</summary>
         public static AppSettings Load(string file)
         {
             string text = AtomicFile.ReadAllTextOrNull(file);
-            if (text == null) return new AppSettings();
+            if (text == null) return NewProfile();
             AppSettings s;
             try { s = Json.Deserialize<AppSettings>(text); }
             catch (Exception ex) { throw new IOException("Tweak Bench settings could not be read (" + file + "). The file was left unchanged. " + ex.Message, ex); }

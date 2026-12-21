@@ -15,6 +15,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using TweakBench.Core;
+using TweakBench.Tools;
 
 namespace TweakBench.App
 {
@@ -22,7 +23,7 @@ namespace TweakBench.App
     /// The application window: sidebar (search, navigation, administrator status, Restart, menu), page header, scrolling page,
     /// the pending-changes bar and the status line. It owns the shared <see cref="TweakModel"/> and the pages.
     /// </summary>
-    public sealed class AppWindow
+    public sealed partial class AppWindow
     {
         const double ContentMax = 960, Gutter = 28, ScrollBarWidth = 12;
 
@@ -38,9 +39,10 @@ namespace TweakBench.App
         TextBox searchBox;
         Button searchClear;
         TextBlock titleText, subtitleText, statusText, pendingText, versionText;
-        ContentControl actionsHost, contentHost;
+        ContentControl contentHost;
+        Border actionsHost;
         ScrollViewer scroll;
-        Border banner, pendingBar, wrongUserBanner, chip;
+        Border banner, pendingBar, wrongUserBanner, chip, headerFrame, pageFrame;
         UpdateBanner updateBanner;
         TextBlock chipText;
         TextBlock chipIcon;
@@ -82,6 +84,7 @@ namespace TweakBench.App
 
             Pages.Add(new StartPage(Ctx, Model, OpenReview));
             foreach (Category c in Catalog.Categories) Pages.Add(new CategoryPage(Ctx, Model, c));
+            Pages.Add(new StoragePage(Ctx));
             Pages.Add(new AppsPage(Ctx));
             Pages.Add(new InstallPage(Ctx));
             Pages.Add(new FeaturesPage(Ctx));
@@ -100,13 +103,22 @@ namespace TweakBench.App
             BuildShell();
             Ctx.BusyChanged += UpdateBusy;
 
-            Window.SourceInitialized += (s, e) => Theme.ApplyTitleBar(Window);
+            Window.SourceInitialized += (s, e) =>
+            {
+                Theme.ApplyTitleBar(Window);
+                if (!demo) AttachTray(TrayIcon.SetVisible, TrayIcon.Menu);
+            };
             Window.Loaded += (s, e) => OnLoaded();
             Window.Closing += OnClosing;
             Window.Activated += (s, e) => { if (!demo && !Ctx.IsBusy && (DateTime.Now - lastRefresh).TotalSeconds > 90) RefreshTweaks(); };
             Window.PreviewKeyDown += OnPreviewKeyDown;
             SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
-            Window.Closed += (s, e) => SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
+            Window.Closed += (s, e) =>
+            {
+                closed = true;
+                RemoveTrayIcon();
+                SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
+            };
         }
 
         // ------------------------------------------------------------------ building the window
@@ -155,9 +167,9 @@ namespace TweakBench.App
             catch (Exception) { return null; }
         }
 
-        FrameworkElement Centered(UIElement child, Thickness margin)
+        FrameworkElement Centered(UIElement child, Thickness margin, out Border host)
         {
-            var host = new Border { MaxWidth = ContentMax + 2 * Gutter, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0), Padding = margin, Child = child };
+            host = new Border { MaxWidth = ContentMax + 2 * Gutter, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0), Padding = margin, Child = child };
             var g = new Grid();
             g.Children.Add(host);
             return g;
@@ -184,19 +196,19 @@ namespace TweakBench.App
 
             // Admin banner
             banner = new Border { Padding = new Thickness(Gutter, 10, Gutter, 10), Visibility = Ctx.IsElevated ? Visibility.Collapsed : Visibility.Visible };
-            Ui.Ref(banner, Border.BackgroundProperty, "WarnBg");
+            Ui.Ref(banner, Border.BackgroundProperty, "InfoBg");
             var bannerGrid = new Grid();
             bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var bannerIcon = Ui.Glyph(Icons.Shield, 16, "Warn");
+            var bannerIcon = Ui.Glyph(Icons.Shield, 16, "Info");
             bannerIcon.Margin = new Thickness(0, 0, 12, 0);
             bannerGrid.Children.Add(bannerIcon);
-            var bannerText = Ui.Para("Running without administrator rights. You can change your own settings; system-wide ones are read-only.", "Text", 13);
+            var bannerText = Ui.Para("You can change your own settings. Choose administrator access for system-wide changes.", "Text", 13);
             bannerText.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(bannerText, 1);
             bannerGrid.Children.Add(bannerText);
-            Button bannerButton = Ui.Button("Run as administrator", RunAsAdmin, "Primary");
+            Button bannerButton = Ui.Button("Run as administrator", RunAsAdmin, "Ghost");
             bannerButton.Margin = new Thickness(16, 0, 0, 0);
             bannerButton.Padding = new Thickness(14, 5, 14, 5);
             Grid.SetColumn(bannerButton, 2);
@@ -240,17 +252,18 @@ namespace TweakBench.App
             titles.Children.Add(titleText);
             titles.Children.Add(subtitleText);
             header.Children.Add(titles);
-            actionsHost = new ContentControl { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 0, 0), IsTabStop = false };
+            // Detach the last page's controls immediately so their width cannot wrap the next subtitle.
+            actionsHost = new Border { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 0, 0) };
             Grid.SetColumn(actionsHost, 1);
             header.Children.Add(actionsHost);
-            FrameworkElement headerHost = Centered(header, new Thickness(Gutter, 22, Gutter, 12));
+            FrameworkElement headerHost = Centered(header, new Thickness(Gutter, 22, Gutter, 12), out headerFrame);
             headerHost.Margin = new Thickness(0, 0, ScrollBarWidth, 0);
             Grid.SetRow(headerHost, 1);
             right.Children.Add(headerHost);
 
             // Page
             contentHost = new ContentControl { IsTabStop = false };
-            FrameworkElement pageHost = Centered(contentHost, new Thickness(Gutter, 4, Gutter, 28));
+            FrameworkElement pageHost = Centered(contentHost, new Thickness(Gutter, 4, Gutter, 28), out pageFrame);
             scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Visible, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = pageHost, Focusable = false };
             Grid.SetRow(scroll, 2);
             right.Children.Add(scroll);
@@ -284,7 +297,7 @@ namespace TweakBench.App
             barButtons.Children.Add(review);
             barGrid.Children.Add(barButtons);
             pendingBar.Child = barGrid;
-            FrameworkElement pendingHost = Centered(pendingBar, new Thickness(Gutter, 4, Gutter, 12));
+            FrameworkElement pendingHost = Centered(pendingBar, new Thickness(Gutter, 4, Gutter, 12), out _);
             pendingHost.Margin = new Thickness(0, 0, ScrollBarWidth, 0);
             Grid.SetRow(pendingHost, 3);
             right.Children.Add(pendingHost);
@@ -358,7 +371,7 @@ namespace TweakBench.App
             nav.Children.Add(NavCaption("TWEAKS"));
             foreach (Category c in Catalog.Categories) AddNav(nav, c.Id);
             nav.Children.Add(NavCaption("TOOLS"));
-            foreach (string id in new[] { "apps", "install", "features", "repair", "events", "diagnostics", "network-health", "resources", "gpu-power" }) AddNav(nav, id);
+            foreach (string id in new[] { "storage", "apps", "install", "features", "repair", "events", "diagnostics", "network-health", "resources", "gpu-power" }) AddNav(nav, id);
             var gap = new Border { Height = 8 };
             nav.Children.Add(gap);
             AddNav(nav, "history");
@@ -384,7 +397,7 @@ namespace TweakBench.App
             buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             restartButton = Ui.IconButton(Icons.Refresh, "Restart", Restart, "Ghost", "Save your choices and reopen Tweak Bench. It waits if something is still running, and never runs an installer.");
             buttons.Children.Add(restartButton);
-            Button more = Ui.Button(Ui.Glyph(Icons.More, 16), null, "Ghost", "Changelog, Export / import configuration and Settings");
+            Button more = Ui.Button(Ui.Glyph(Icons.More, 16), null, "Ghost", "Safety, privacy and support, Changelog, configuration and Settings");
             more.Margin = new Thickness(8, 0, 0, 0);
             more.Padding = new Thickness(11, 7, 11, 7);
             more.Click += (s, e) => ShowMenu(more);
@@ -450,9 +463,11 @@ namespace TweakBench.App
                 stack.Children.Add(b);
             };
             add(Icons.Refresh, "Re-read all settings", () => { SetStatus("Reading the current state of every tweak…", false); RefreshTweaks(); });
+            add(Icons.Info, "Safety, privacy and support", () => SupportDialog.Show(Ctx));
             add("", "Changelog", ShowChangelog);
             add(Icons.Save, "Export / import configuration", Transfer);
             add(Icons.Settings, "Settings", ShowSettings);
+            add(Icons.Cancel, "Exit Tweak Bench", ExitWindow);
             var border = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(4), Margin = new Thickness(10), Child = stack };
             Ui.Ref(border, Border.BackgroundProperty, "Card2");
             Ui.Ref(border, Border.BorderBrushProperty, "Border");
@@ -566,11 +581,14 @@ namespace TweakBench.App
 
         void ShowHeader(PageBase page)
         {
+            // App lists can use extra columns on wide screens. Keep the reading width elsewhere.
+            double width = page is InstallPage || page is AppsPage ? 1920 : ContentMax;
+            headerFrame.MaxWidth = pageFrame.MaxWidth = width + 2 * Gutter;
             titleText.Text = page.Title;
             subtitleText.Text = page.Subtitle ?? "";
             subtitleText.Visibility = string.IsNullOrEmpty(subtitleText.Text) ? Visibility.Collapsed : Visibility.Visible;
             var withActions = page as IHeaderActions;
-            actionsHost.Content = withActions == null ? null : withActions.HeaderActions;
+            actionsHost.Child = withActions == null ? null : withActions.HeaderActions;
         }
 
         void CheckNav(string id)
@@ -633,7 +651,7 @@ namespace TweakBench.App
         {
             int n = Model.Count;
             // The tool pages (apps, install, features, repair) have their own buttons; the tweak bar would only confuse there.
-            bool toolPage = current != null && (current.Id == "apps" || current.Id == "install" || current.Id == "features" || current.Id == "repair" || current.Id == "events" || current.Id == "diagnostics" || current.Id == "network-health" || current.Id == "gpu-power");
+            bool toolPage = current != null && (current.Id == "storage" || current.Id == "apps" || current.Id == "install" || current.Id == "features" || current.Id == "repair" || current.Id == "events" || current.Id == "diagnostics" || current.Id == "network-health" || current.Id == "gpu-power");
             pendingBar.Visibility = n > 0 && !toolPage ? Visibility.Visible : Visibility.Collapsed;
             pendingText.Text = n == 1 ? "1 change ready" : n + " changes ready";
             foreach (Category c in Catalog.Categories)
@@ -699,25 +717,30 @@ namespace TweakBench.App
         // ------------------------------------------------------------------ saving, restart, elevation, transfer
 
         /// <summary>Copies everything that must survive a restart into the settings file: pages' own pending choices, the staged tweaks, the window size.</summary>
-        void SaveEverything(bool keepStaged)
+        void SaveEverything(bool keepStaged, bool requireSaved = false)
         {
             foreach (PageBase page in Pages)
             {
                 try { page.SavePending(); }
-                catch (Exception ex) { AppLog.Error("Page " + page.Id + " failed in SavePending", ex); }
+                catch (Exception ex)
+                {
+                    AppLog.Error("Page " + page.Id + " failed in SavePending", ex);
+                    if (requireSaved) throw new IOException("Your pending choices could not be saved.", ex);
+                }
             }
             if (keepStaged) Model.Save(Ctx.Settings);
             else
             {
                 // A normal close forgets every unfinished choice: staged tweaks and the ticked apps to remove or install.
-                // Only Restart and the switch to administrator keep them.
+                // Restart, elevation, updates and configuration transfer keep them.
                 Ctx.Settings.PendingOn = new List<string>();
                 Ctx.Settings.PendingOff = new List<string>();
                 Ctx.Settings.PendingInstall = new List<string>();
                 Ctx.Settings.PendingRemove = new List<string>();
             }
             SaveWindowState();
-            SaveSettings();
+            if (requireSaved) Ctx.Settings.Save();
+            else SaveSettings();
         }
 
         void SaveWindowState()
@@ -730,18 +753,32 @@ namespace TweakBench.App
 
         bool RefuseWhileBusy(string what)
         {
+            if (Ctx.UpdatePending) { SetStatus("An update is in progress. Please wait.", true); return true; }
             if (!Ctx.IsBusy) return false;
             Ui.Info(Window, "Tweak Bench is busy (" + Ctx.BusyText + "), so " + what + " has to wait. Try again when it has finished.");
             return true;
         }
 
-        void Restart()
+        bool SaveForHandoff(string operation)
+        {
+            try { SaveEverything(true, true); return true; }
+            catch (Exception ex)
+            {
+                AppLog.Error("Save before " + operation + " failed", ex);
+                SetStatus("Could not save your choices. Tweak Bench stayed open. " + ex.Message, true);
+                return false;
+            }
+        }
+
+        void Restart() { RestartWith(() => AppShared.AppRestart.Prepare()); }
+
+        void RestartWith(Func<IDisposable> prepare)
         {
             if (leaving || RefuseWhileBusy("restarting")) return;
             try
             {
-                SaveEverything(true);
-                using (var child = AppShared.AppRestart.Prepare())
+                if (!SaveForHandoff("restart")) return;
+                using (var child = prepare())
                 {
                     allowClose = true;
                     leaving = true;
@@ -761,8 +798,8 @@ namespace TweakBench.App
         /// <summary>Update now: saves like Restart (staged choices are kept), starts the update finisher and closes.</summary>
         void LeaveForUpdate(Action startFinisher)
         {
-            if (leaving) return;
-            SaveEverything(true);
+            if (leaving) throw new InvalidOperationException("The window is already closing.");
+            SaveEverything(true, true);
             startFinisher();
             allowClose = true;
             leaving = true;
@@ -772,7 +809,7 @@ namespace TweakBench.App
         void RunAsAdmin()
         {
             if (Ctx.IsElevated || leaving || RefuseWhileBusy("switching to administrator")) return;
-            SaveEverything(true);
+            if (!SaveForHandoff("switching to administrator")) return;
             string error;
             if (Program.TryStartElevated(out error))
             {
@@ -788,13 +825,18 @@ namespace TweakBench.App
         void Transfer()
         {
             if (leaving || RefuseWhileBusy("Export / import")) return;
+            if (!demo && (NetMonitorControl.IsRunning() || ResourceRecorderControl.IsRunning()))
+            {
+                Ui.Info(Window, "Your recordings are still running. Export / import needs all Tweak Bench processes to close.\n\nWhen ready, turn off the drop monitor in Network health and the recorder in What's using my PC, then try again. Turn them back on after transfer where needed.");
+                return;
+            }
             if (!Ui.Confirm(Window, "Export / import configuration opens in its own window, and Tweak Bench closes while it runs.\n\nYour settings, history and profiles are saved first. Continue?")) return;
             try
             {
                 string folder = AppDomain.CurrentDomain.BaseDirectory;
-                string helper = AppShared.ConfigurationTransfer.Find(folder, true);
+                string helper = AppShared.ConfigurationTransfer.Find(folder, false);
                 if (helper == null) throw new IOException("Configuration Transfer is missing. Restore the app's helper from its package.");
-                SaveEverything(true);
+                if (!SaveForHandoff("configuration transfer")) return;
                 AppShared.ConfigurationTransfer.Start(helper, folder, Paths.Data, true);
                 allowClose = true;
                 leaving = true;
@@ -810,23 +852,32 @@ namespace TweakBench.App
 
         void OnClosing(object sender, CancelEventArgs e)
         {
-            if (allowClose) return;
+            if (allowClose) { RemoveTrayIcon(); return; }
+            if (Ctx.UpdatePending)
+            {
+                SetStatus("Wait for the update to finish before exiting.", true);
+                e.Cancel = true;
+                return;
+            }
+            if (Pages.OfType<StoragePage>().Any(p => p.Applying))
+            {
+                SetStatus("Wait for Storage Lens to finish or choose Stop on its page before closing.", true);
+                e.Cancel = true;
+                return;
+            }
             if (Ctx.IsBusy)
             {
                 bool close = MessageBox.Show(Window, "Tweak Bench is still working (" + Ctx.BusyText + "). Closing now could leave a change half-finished.\n\nClose anyway?", "Tweak Bench", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
                 if (!close) { e.Cancel = true; return; }
             }
             SaveEverything(false);
+            RemoveTrayIcon();
         }
 
         /// <summary>Brings the window to the front (a second launch asks for it). Safe from any thread.</summary>
         public void BringForward()
         {
-            Window.Dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (Window.WindowState == WindowState.Minimized) Window.WindowState = WindowState.Normal;
-                Window.Activate();
-            }));
+            if (!Window.Dispatcher.HasShutdownStarted) Window.Dispatcher.BeginInvoke(new Action(RestoreWindow));
         }
 
         /// <summary>Closes without asking or saving (screenshot mode).</summary>

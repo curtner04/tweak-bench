@@ -19,6 +19,8 @@ namespace TweakBench.App
         public ProfileStore Profiles;
         /// <summary>Screenshot/demo mode: <see cref="System"/> is a MemorySystem. Pages must not start real tools (winget, DISM, SFC, PowerShell).</summary>
         public bool IsDemo;
+        /// <summary>The installed updater will hand off this process after its download.</summary>
+        public bool UpdatePending;
 
         /// <summary>Shows a line in the window's status bar (error = red).</summary>
         public Action<string, bool> StatusLine = (text, error) => { };
