@@ -1,5 +1,12 @@
 # Tweak Bench changelog
 
+## 1.23.0 - 2026-12-22
+
+- New **Motherboard** page: a simple picture of your own board with what is in each slot. Blue is installed, grey is an empty memory socket, green is a free drive socket and amber is a free drive socket that shares lanes with a graphics card. Point at a slot, tap it or press Tab to see one plain sentence, such as "Adding a drive here would disable your RTX 3070."
+- Select an empty drive socket to compare the lanes each graphics card has now with what it would have after adding a drive. It is only a preview: nothing on your PC changes.
+- The first board with a drawing is the ASUS ROG CROSSHAIR X870E HERO, with lane effects for desktop Ryzen 9000 processors and two graphics cards. Other boards get a plain list of what their firmware reports. Whatever cannot be read or is not documented says "Unknown" and is never guessed.
+- New command: `"Tweak Bench.exe" --motherboard [file]` prints the same map as text, without serial numbers.
+
 ## 1.22.0 - 2026-12-21
 
 - New command for setting up a PC unattended: `"Tweak Bench.exe" --apply-profile <profile.json> --scope machine|user [--dry-run] [--report <file.json>]`. It applies a saved profile with no window, prompt or restore point, waits until it is done, and reports every tweak as JSON. Run it once as administrator for the system-wide settings and once as the person for their own. A second run changes nothing. It never restarts anything: the report says what still needs a restart. The README lists the exit codes.

@@ -93,6 +93,7 @@ namespace TweakBench.App
             Pages.Add(new DiagnosticsPage(Ctx));
             Pages.Add(new NetworkHealthPage(Ctx));
             Pages.Add(new ResourcesPage(Ctx));
+            Pages.Add(new MotherboardPage(Ctx));
             Pages.Add(new GpuPowerPage(Ctx));
             Pages.Add(new SharePage(Ctx, Model, OpenReview));
             Pages.Add(new HistoryPage(Ctx, Model, OpenReview));
@@ -372,7 +373,7 @@ namespace TweakBench.App
             nav.Children.Add(NavCaption("TWEAKS"));
             foreach (Category c in Catalog.Categories) AddNav(nav, c.Id);
             nav.Children.Add(NavCaption("TOOLS"));
-            foreach (string id in new[] { "storage", "apps", "install", "features", "repair", "events", "diagnostics", "network-health", "resources", "gpu-power", "share" }) AddNav(nav, id);
+            foreach (string id in new[] { "storage", "apps", "install", "features", "repair", "events", "diagnostics", "network-health", "resources", "motherboard", "gpu-power", "share" }) AddNav(nav, id);
             var gap = new Border { Height = 8 };
             nav.Children.Add(gap);
             AddNav(nav, "history");
@@ -653,7 +654,7 @@ namespace TweakBench.App
         {
             int n = Model.Count;
             // The tool pages (apps, install, features, repair) have their own buttons; the tweak bar would only confuse there.
-            bool toolPage = current != null && (current.Id == "storage" || current.Id == "apps" || current.Id == "install" || current.Id == "features" || current.Id == "repair" || current.Id == "events" || current.Id == "diagnostics" || current.Id == "network-health" || current.Id == "gpu-power");
+            bool toolPage = current != null && (current.Id == "storage" || current.Id == "apps" || current.Id == "install" || current.Id == "features" || current.Id == "repair" || current.Id == "events" || current.Id == "diagnostics" || current.Id == "network-health" || current.Id == "motherboard" || current.Id == "gpu-power");
             pendingBar.Visibility = n > 0 && !toolPage ? Visibility.Visible : Visibility.Collapsed;
             pendingText.Text = n == 1 ? "1 change ready" : n + " changes ready";
             foreach (Category c in Catalog.Categories)

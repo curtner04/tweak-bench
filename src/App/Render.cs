@@ -8,6 +8,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using TweakBench.Core;
 using TweakBench.Notify;
+using TweakBench.Tools;
 
 namespace TweakBench.App
 {
@@ -120,6 +121,34 @@ namespace TweakBench.App
                 string pageId = id;
                 step("tool " + pageId, () => { window.Navigate(pageId); Settle(win); shot("30-" + pageId); });
             }
+            step("motherboard", () =>
+            {
+                window.Navigate("motherboard");
+                var board = window.Pages.OfType<MotherboardPage>().Single();
+                double before = win.Height;
+                win.Height = 1010;
+                Settle(win);
+                shot("47-motherboard");
+                foreach (string id in new[] { "M.2_2", "M.2_3" })
+                {
+                    board.PointAt(id);
+                    Settle(win);
+                    shot("48-motherboard-" + id.Replace('.', '-'));
+                }
+                board.PointAt("M.2_3", true);
+                Settle(win);
+                shot("49-motherboard-try");
+                win.Width = 980; win.Height = 640;
+                Settle(win);
+                shot("50-motherboard-small");
+                win.Width = Width; win.Height = before;
+                var other = BoardSamples.Hero();
+                other.Product = "Another board";
+                board.Show(BoardMap.Resolve(other));
+                Settle(win);
+                shot("51-motherboard-no-drawing");
+                board.Show(BoardMap.Resolve(BoardSamples.Hero()));
+            });
             step("diagnostics", () =>
             {
                 window.Navigate("diagnostics");
