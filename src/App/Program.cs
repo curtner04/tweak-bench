@@ -441,6 +441,8 @@ namespace TweakBench.App
         {
             string file = args.Skip(1).FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
             var view = TweakBench.Tools.BoardMap.Resolve(TweakBench.Tools.BoardReader.Read(new RealSystem()));
+            try { TweakBench.Tools.RearPorts.Resolve(view, AppSettings.Load().RearPorts); }
+            catch (IOException) { } // without the person's own corrections
             WriteReport(TweakBench.Tools.BoardMap.Report(view, "Tweak Bench " + Release.Version + " motherboard map"), file);
             return view.Snapshot.Problems.Count > 0 ? 2 : 0;
         }

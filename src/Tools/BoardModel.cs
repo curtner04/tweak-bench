@@ -88,7 +88,9 @@ namespace TweakBench.Tools
         public List<FirmwareDimm> Dimms = new List<FirmwareDimm>();
         public List<BoardDevice> Devices = new List<BoardDevice>();
         /// <summary>False when the drives (or graphics cards) could not be listed, so a missing device proves nothing.</summary>
-        public bool DrivesRead = true, GraphicsRead = true;
+        public bool DrivesRead = true, GraphicsRead = true, UsbRead = true;
+        /// <summary>Every port of every USB controller, with what is on it.</summary>
+        public List<UsbPort> UsbPorts = new List<UsbPort>();
         /// <summary>Where each fact came from, for the details section ("Lane width" = "Windows and nvidia-smi").</summary>
         public List<KeyValuePair<string, string>> Sources = new List<KeyValuePair<string, string>>();
         /// <summary>What could not be read, in plain words.</summary>
@@ -255,6 +257,12 @@ namespace TweakBench.Tools
         /// <summary>Centre of the memory total and of the board's name in the drawing.</summary>
         public double MemoryTitleX, MemoryTitleY, TitleX, TitleY;
         public LaneRules Rules;
+        /// <summary>The back of the PC, in its own units and seen from behind. Empty = not drawn.</summary>
+        public double RearWidth, RearHeight;
+        public List<BoardShape> RearShapes = new List<BoardShape>();
+        public List<RearPort> RearPorts = new List<RearPort>();
+        /// <summary>How sure the places of the rear ports are.</summary>
+        public string RearNote = "";
         /// <summary>Firmware slots that are not on the map on purpose (the Wi-Fi socket).</summary>
         public string[] IgnoredFirmwareNames = new string[0];
         /// <summary>Title = address.</summary>

@@ -27,6 +27,42 @@ namespace TweakBench.Tools
             return new BoardDevice { Kind = BoardDeviceKind.Drive, Name = name, Bus = "NVMe", SizeBytes = bytes, Path = { new PciStep(At(bus, 0, 0), 4, 4), new PciStep(At(0, 1, port), 4, 4) } };
         }
 
+        public static UsbDevice Device(string name, double mbps, bool? faster = false, params UsbDevice[] onHub)
+        {
+            return new UsbDevice { Name = name, Mbps = mbps, CanGoFaster = faster, IsHub = onHub.Length > 0, Devices = new List<UsbDevice>(onHub) };
+        }
+
+        /// <summary>Puts a device on a rear port (null takes it off). A device at 5 Gbps or more goes on the USB 3 half.</summary>
+        public static void Plug(List<UsbPort> ports, string rearId, UsbDevice device)
+        {
+            RearPort at = BoardProfiles.All[0].RearPorts.Find(p => p.Id == rearId);
+            UsbPort two = ports.Find(p => p.Controller == at.Controller && p.Number == at.Number), three = ports.Find(p => p.Controller == at.Controller && p.Number == two.Companion);
+            two.Device = device != null && device.Mbps < 5000 ? device : null;
+            three.Device = device != null && device.Mbps >= 5000 ? device : null;
+        }
+
+        /// <summary>The supported board's USB ports with made-up devices: one that could go faster, one hub that holds a drive back, and two free ports.</summary>
+        public static List<UsbPort> Usb()
+        {
+            var ports = new List<UsbPort>();
+            foreach (RearPort p in BoardProfiles.All[0].RearPorts)
+            {
+                ports.Add(new UsbPort { Controller = p.Controller, Number = p.Number, Companion = p.Number + 100, TypeC = p.TypeC, Reachable = true });
+                ports.Add(new UsbPort { Controller = p.Controller, Number = p.Number + 100, Companion = p.Number, Usb3 = true, TypeC = p.TypeC, Reachable = true });
+            }
+            Plug(ports, "EC1", Device("Studio Dock", 10000));
+            Plug(ports, "4", Device("HD Webcam", 480));
+            Plug(ports, "EC2", Device("Desk Display", 480, true));
+            Plug(ports, "20", Device("Keyboard Receiver", 12));
+            Plug(ports, "21", Device("Wireless Mouse", 12));
+            Plug(ports, "C3", Device("Podcast Microphone", 480));
+            Plug(ports, "C23", Device("Portable SSD", 10000));
+            Plug(ports, "9", Device("", 480, false, Device("RGB Mousepad", 12), Device("Flash Drive", 480, true)));
+            ports.Add(new UsbPort { Controller = "Front", Number = 6, TypeC = true, Reachable = true, Device = Device("Phone", 480) });
+            ports.Add(new UsbPort { Controller = "Front", Number = 11, TypeC = false, Device = Device("Bluetooth Adapter", 480) });
+            return ports;
+        }
+
         public static BoardSnapshot Hero()
         {
             var s = new BoardSnapshot
@@ -45,6 +81,7 @@ namespace TweakBench.Tools
                     new BoardDevice { Kind = BoardDeviceKind.Drive, Name = "Micron CT4000X8SSD9", Bus = "USB", SizeBytes = 4000787030016 },
                 },
             };
+            s.UsbPorts = Usb();
             s.Sources.Add(new KeyValuePair<string, string>("All of it", "Sample data, not this PC"));
             return s;
         }

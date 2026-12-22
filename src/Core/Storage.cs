@@ -149,6 +149,8 @@ namespace TweakBench.Core
         public bool ResourceRecorder;
         /// <summary>How many days of resource recordings to keep (7 to 365).</summary>
         public int ResourceKeepDays = 30;
+        /// <summary>Rear USB ports the person placed with "Identify a port": "board id/port id" to the controller port that is really there.</summary>
+        public Dictionary<string, string> RearPorts = new Dictionary<string, string>();
         /// <summary>Let paired PCs on the local network read this PC's settings ("Tweak Bench.exe --share-agent", started at sign-in).</summary>
         public bool Sharing;
 
@@ -180,6 +182,7 @@ namespace TweakBench.Core
             PendingOn = Clean(PendingOn); PendingOff = Clean(PendingOff); PendingInstall = Clean(PendingInstall); PendingRemove = Clean(PendingRemove);
             if (NotificationSpot != null) NotificationSpot.Normalize();
             NotificationTitles = CleanTitles(NotificationTitles);
+            if (RearPorts == null) RearPorts = new Dictionary<string, string>();
             if (ResourceKeepDays < 7 || ResourceKeepDays > 365) ResourceKeepDays = 30;
         }
 

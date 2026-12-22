@@ -138,6 +138,22 @@ namespace TweakBench.App
                 board.PointAt("M.2_3", true);
                 Settle(win);
                 shot("49-motherboard-try");
+                foreach (string id in new[] { "EC2", "20", "9" })
+                {
+                    board.PointAtRear(id);
+                    Settle(win);
+                    shot("52-rear-" + id);
+                }
+                board.Finder.Start();
+                var plugged = BoardSamples.Usb();
+                BoardSamples.Plug(plugged, "22", BoardSamples.Device("Game Controller", 12));
+                board.Finder.Reading(plugged);
+                Settle(win);
+                shot("53-rear-identify");
+                board.Finder.Stop();
+                win.Width = 1840;
+                Settle(win);
+                shot("54-motherboard-wide");
                 win.Width = 980; win.Height = 640;
                 Settle(win);
                 shot("50-motherboard-small");

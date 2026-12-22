@@ -9,8 +9,15 @@ namespace TweakBench.Tools
     /// <summary>Installed (blue), Empty (grey), Free (green), Shared (amber), Disabled and Unknown. Every one is also written out in words.</summary>
     public enum BoardSlotState { Installed, Empty, Free, Shared, Disabled, Unknown }
 
+    /// <summary>Something on the pictures a person can point at: a slot on the board or a port on the back.</summary>
+    public abstract class MapSpot
+    {
+        /// <summary>The short heading and the one plain sentence of the pop-up.</summary>
+        public string Heading = "", Detail = "";
+    }
+
     /// <summary>One slot of the map with everything the page shows about it.</summary>
-    public sealed class BoardSlotView
+    public sealed class BoardSlotView : MapSpot
     {
         public BoardSlot Slot;
         public BoardSlotState State = BoardSlotState.Unknown;
@@ -22,8 +29,6 @@ namespace TweakBench.Tools
         public int? Width, MaxWidth;
         /// <summary>Text on the drawing ("Free", "9100 PRO  4 TB", "RTX 5090").</summary>
         public string Label = "";
-        /// <summary>The short heading and the one plain sentence of the pop-up.</summary>
-        public string Heading = "", Detail = "";
         /// <summary>How the slot was resolved, for the details section.</summary>
         public string Evidence = "";
 
@@ -64,6 +69,9 @@ namespace TweakBench.Tools
         public List<BoardSlotView> Slots = new List<BoardSlotView>();
         /// <summary>Devices that are not in a slot on the map (USB drives, built-in graphics, or a slot that could not be told).</summary>
         public List<BoardDevice> Elsewhere = new List<BoardDevice>();
+        public List<RearPortView> Rear = new List<RearPortView>();
+        /// <summary>USB sockets with something on them that are not on the picture: front ports, headers inside the case, or every one on an unknown board.</summary>
+        public List<UsbSocket> OtherUsb = new List<UsbSocket>();
         /// <summary>Why the lane rules do not apply here, or null when they do.</summary>
         public string RulesProblem;
 
@@ -84,6 +92,7 @@ namespace TweakBench.Tools
         public static BoardView Resolve(BoardSnapshot s, IEnumerable<BoardProfile> profiles = null)
         {
             var v = new BoardView { Snapshot = s, Profile = BoardProfiles.Match(s, profiles) };
+            RearPorts.Resolve(v);
             if (v.Profile == null) { v.Elsewhere = s.Devices.ToList(); return v; }
 
             foreach (BoardSlot slot in v.Profile.Slots)
@@ -426,6 +435,22 @@ namespace TweakBench.Tools
                 b.AppendLine();
                 b.AppendLine(v.Profile == null ? "Detected devices" : "Not on the map");
                 foreach (BoardDevice d in v.Elsewhere) b.AppendLine("  " + BoardNames.Full(d) + ": " + ElsewhereText(v, d));
+            }
+            if (v.Rear.Count > 0)
+            {
+                b.AppendLine();
+                b.AppendLine("Rear USB ports");
+                foreach (RearPortView x in v.Rear)
+                {
+                    b.AppendLine("  " + x.Id + " (" + x.Port.SpeedText + "): " + x.StateWord + (x.Device != null ? ", " + UsbNames.Full(x.Device) : ""));
+                    b.AppendLine("    " + x.Detail);
+                }
+            }
+            if (v.OtherUsb.Count > 0)
+            {
+                b.AppendLine();
+                b.AppendLine(v.Rear.Count > 0 ? "USB devices on front ports or inside the case" : "USB devices");
+                foreach (UsbSocket x in v.OtherUsb) b.AppendLine("  " + UsbNames.Full(x.Device) + ": " + RearPorts.Line(x));
             }
             if (s.Problems.Count > 0) b.AppendLine();
             foreach (string p in s.Problems) b.AppendLine("Could not read: " + p);

@@ -60,6 +60,90 @@ public static class BoardUi
     static void Click(Button b) { ((IInvokeProvider)new ButtonAutomationPeer(b).GetPattern(PatternInterface.Invoke)).Invoke(); b.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(delegate { })); }
     static string Words(DependencyObject root) { return string.Join("\n", Find<TextBlock>(root).Select(t => t.Text)); }
 
+    // The rear panel: beside the board or under it, spoken names, words inside their port, and a pop-up that covers no port.
+    static void RearFits(MotherboardPage page, Border tip, ScrollViewer scroll, Size size)
+    {
+        var rear = Field<RearDrawing>(page, "rear");
+        var board = Field<BoardDrawing>(page, "drawing");
+        Rect r = Bounds(rear), b = Bounds(board), side = Bounds(Field<StackPanel>(page, "side"));
+        var room = scroll.TransformToAncestor(shell).TransformBounds(new Rect(0, 0, scroll.ViewportWidth, scroll.ViewportHeight));
+        Check(r.Left >= room.Left - 1 && side.Right <= room.Right + 1 && !Rect.Inflate(r, -1, -1).IntersectsWith(b) && !Rect.Inflate(side, -1, -1).IntersectsWith(b) && !Rect.Inflate(side, -1, -1).IntersectsWith(r), "nothing overlaps at " + size + ": rear " + r + ", board " + b + ", side " + side);
+        if (size.Width > 1200) Check(r.Right < b.Left && Math.Abs(r.Height - b.Height) < 3, "rear ports beside the board, same height, at " + size);
+        Check(rear.Ports.Count == 10, "ten ports");
+        foreach (var p in rear.Ports.Values)
+        {
+            var x = (RearPortView)p.Tag;
+            Check(p.Focusable && AutomationProperties.GetName(p).Contains(x.StateWord) && AutomationProperties.GetHelpText(p) == x.Detail, "accessible port " + x.Id);
+            foreach (var t in Find<TextBlock>(p))
+            {
+                var w = t.TransformToAncestor(p).TransformBounds(new Rect(0, 0, t.ActualWidth, t.ActualHeight));
+                Check(w.Left >= -0.5 && w.Right <= p.ActualWidth + 0.5 && w.Top >= 0 && w.Bottom <= p.ActualHeight, "words inside port " + x.Id);
+            }
+            p.BringIntoView();
+            Layout(size.Width, size.Height);
+            page.PointAtRear(x.Id);
+            Layout(size.Width, size.Height);
+            Rect at = Bounds(tip);
+            Check(tip.Visibility == Visibility.Visible && Words(tip) == x.Heading + "\n" + x.Detail, "pop-up for port " + x.Id);
+            Check(at.Left >= room.Left - 1 && at.Top >= room.Top - 1 && at.Right <= room.Right + 1 && at.Bottom <= room.Bottom + 1, "pop-up inside for port " + x.Id + " at " + size);
+            at.Inflate(-1, -1);
+            foreach (var q in rear.Ports.Values) Check(!at.IntersectsWith(Bounds(q)), "the pop-up of " + x.Id + " covers no port at " + size);
+        }
+    }
+
+    static Button Press(DependencyObject root, string words) { return Find<Button>(root).Single(b => Words(b) == words || b.Content as string == words); }
+
+    static void Identify(AppWindow host, MotherboardPage page, string images)
+    {
+        var saved = (Dictionary<string, string>)((UiContext)typeof(PageBase).GetField("Ctx", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(page)).Settings.RearPorts;
+        Func<string, RearPortView> port = id => (RearPortView)Field<RearDrawing>(page, "rear").Ports[id].Tag;
+        Action<string> click = id => Click(Field<RearDrawing>(page, "rear").Ports[id]);
+        var panel = page.Finder.Panel;
+        Check(panel.Visibility == Visibility.Collapsed, "Identify starts closed");
+        page.Finder.Start();
+        Check(page.Finder.Active && Words(panel).Contains("Plug something into the back of the PC"), "Identify asks for a device");
+        click("20");
+        Check(page.Finder.Active && saved.Count == 0, "a click before anything is plugged in answers nothing");
+
+        // Port 22 gets a device, but the person says it is in 21.
+        var now = BoardSamples.Usb();
+        BoardSamples.Plug(now, "22", BoardSamples.Device("Test Stick", 5000));
+        page.Finder.Reading(now);
+        Layout(1280, 1010);
+        Check(Words(panel).Contains("Found Test Stick") && port("22").State == RearPortState.InUse, "the new device is found and drawn");
+        var rear = Field<RearDrawing>(page, "rear");
+        Check(AutomationProperties.GetItemStatus(rear.Ports["22"]) == "Likely port" && AutomationProperties.GetItemStatus(rear.Ports["21"]) == "Possible port" && rear.Ports["C3"].Opacity < 0.5, "the likely port is marked and C ports are dimmed");
+        if (!string.IsNullOrEmpty(images)) Save(shell, 1280, 1010, 96, Path.Combine(images, "identify.png"));
+        click("C3");
+        Check(page.Finder.Active && saved.Count == 0, "a port of the other kind is refused");
+        click("21");
+        Check(!page.Finder.Active && saved.Count == 2 && port("21").Label == "Test Stick" && port("22").Label == "Wireless Mouse", "the correction is shown and saved");
+        Check(Words(panel).Contains("Saved"), "it says so");
+        Click(Press(panel, "Undo all port changes"));
+        Check(saved.Count == 0 && port("22").Label == "Test Stick" && panel.Visibility == Visibility.Collapsed, "undo");
+
+        page.Finder.Start();
+        page.Finder.Reading(BoardSamples.Usb());
+        Check(Words(panel).Contains("saw a device go"), "it notices something unplugged");
+        page.Finder.Reading(now);
+        click("22");
+        Check(saved.Count == 0 && Words(panel).Contains("already right"), "a right guess is confirmed");
+        Click(Press(panel, "Done"));
+        page.Finder.Start();
+        var two = BoardSamples.Usb();
+        page.Finder.Reading(BoardSamples.Usb());
+        BoardSamples.Plug(two, "22", BoardSamples.Device("One", 480)); BoardSamples.Plug(two, "10", BoardSamples.Device("Two", 480));
+        page.Finder.Reading(two);
+        Check(Words(panel).Contains("More than one"), "two at once is not guessed");
+        Click(Press(panel, "Cancel"));
+        Check(!page.Finder.Active && panel.Visibility == Visibility.Collapsed && Field<RearDrawing>(page, "rear").Ports.Values.All(b => b.Opacity == 1), "Cancel");
+        page.Finder.Start();
+        page.Finder.Reading(BoardSamples.Usb());
+        using (var source = new HwndSource(new HwndSourceParameters("keys") { WindowStyle = 0 }))
+            page.Root.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        Check(!page.Finder.Active, "Escape cancels");
+    }
+
     public static void Run(string images)
     {
         var host = new AppWindow(MemorySystem.Demo(), new AppSettings { Theme = "dark", CheckForUpdates = false }, true) { SkipAutoRefresh = true };
@@ -105,6 +189,7 @@ public static class BoardUi
                     Check(!t.IntersectsWith(s), "pop-up off its slot, " + where);
                 }
                 Check(Bounds(board).Right <= room.Right + 1, "the board fits the width at " + size);
+                RearFits(page, tip, scroll, size);
             }
             scroll.ScrollToTop();
             Layout(1280, 1010);
@@ -156,6 +241,9 @@ public static class BoardUi
                 Save(shell, 1280, 1500, 96, Path.Combine(images, "page-open.png"));
             }
 
+            Identify(host, page, images);
+            view = Field<BoardView>(page, "view");
+
             // Long names, unknown states and a board without a drawing.
             var odd = BoardSamples.Hero();
             odd.Graphics.First().Name = "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition With A Very Long Name";
@@ -177,6 +265,8 @@ public static class BoardUi
             var other = BoardSamples.Hero(); other.Product = "Another board";
             page.Show(BoardMap.Resolve(other));
             Layout(1280, 1010);
+            Check(Field<RearDrawing>(page, "rear") == null && Words(page.Root).Contains("Desk Display"), "another board gets a list of USB devices");
+            Check(!Find<Button>(page.Root).Any(b => (AutomationProperties.GetName(b) + Words(b)).Contains("Identify a port")), "nothing to identify without a picture");
             Check(Field<BoardDrawing>(page, "drawing") == null && Words(page.Root).Contains("no drawing for this exact board"), "another board gets the list, not this drawing");
             Console.WriteLine("Motherboard UI: " + passed + " checks passed");
         }

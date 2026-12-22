@@ -584,8 +584,8 @@ namespace TweakBench.App
 
         void ShowHeader(PageBase page)
         {
-            // App lists can use extra columns on wide screens. Keep the reading width elsewhere.
-            double width = page is InstallPage || page is AppsPage ? 1920 : ContentMax;
+            // App lists can use extra columns on wide screens, and the motherboard page puts its pictures and side panel in one row. Keep the reading width elsewhere.
+            double width = page is InstallPage || page is AppsPage ? 1920 : page is MotherboardPage ? MotherboardPage.FullWidth : ContentMax;
             headerFrame.MaxWidth = pageFrame.MaxWidth = width + 2 * Gutter;
             titleText.Text = page.Title;
             subtitleText.Text = page.Subtitle ?? "";

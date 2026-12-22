@@ -405,6 +405,12 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
 - `BoardMap.Preview` adds a drive to a copy of the sockets in use. The detected state is never changed.
 - The drawing keeps the approved dark look in both themes. Every slot is a Button; the state is always in words as well as colour, and Unknown and
   Disabled have dashed outlines. The pop-up is drawn in the page (not a ToolTip) so touch, keyboard, Escape and screenshots work the same way.
+- Rear ports: `UsbReader` asks each USB hub (read-only IOCTLs, no administrator rights) for its ports, speeds and connector types. `RearPorts` joins
+  the USB 2.0 and USB 3 halves of a socket and puts them on the profile's `RearPorts` by controller PCI path and USB 2.0 port number. Windows does not
+  say where a port is, so those places are inferred per board; `AppSettings.RearPorts` holds the person's corrections (a swap, saved as differences).
+- Slower (amber) needs three facts: the device reports a faster generation, the connection does not use it, and the port's documented speed is higher.
+  A missing answer is never called slower. A USB 3 hub shows on both halves, so only the USB 3 half counts then.
+- `PortFinder` (Identify a port) reads once a second only while it is open and the page is showing, for at most five minutes.
 
 ## GPU power limit (src\Tools\GpuPower.cs, src\App\Pages\GpuPowerPage.cs)
 
