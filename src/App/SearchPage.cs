@@ -77,7 +77,7 @@ namespace TweakBench.App
 
             const string storage = "storage lens disk drives space cleanup clean up temp files folders size largest games steam epic duplicates caches screenshots models uninstall";
             offerStorage = words.Any(w => w.Length >= 3) && words.All(storage.Contains);
-            const string board = "motherboard map board slots sockets free empty m.2 nvme ssd pcie lanes memory ram dimm add new drive upgrade";
+            const string board = "motherboard map board slots sockets rear back usb ports speed free empty m.2 nvme ssd pcie lanes memory ram dimm add new drive upgrade";
             offerBoard = words.Any(w => w.Length >= 3) && words.All(board.Contains);
             list.Children.Clear();
             if (offerStorage)

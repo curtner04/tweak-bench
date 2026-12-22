@@ -28,11 +28,14 @@ namespace TweakBench.Tools
             s.DrivesRead = Part(s, "the drives", () => ReadDrives(s));
             if (s.Graphics.Any(g => g.Name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0)) Part(s, "the lane width from the NVIDIA driver", () => ReadDriverWidths(sys, s));
 
+            s.UsbRead = Part(s, "the USB ports", () => s.UsbPorts = UsbReader.Read(s.Problems));
+
             Source(s, "Motherboard, slots and memory", "Firmware tables (SMBIOS types 2, 9 and 17)");
             Source(s, "Processor", "Windows registry");
             Source(s, "Graphics cards and drives", "Windows device list");
             Source(s, "Which device is in which slot", "The slot's PCI address in the firmware, compared with the device's own path");
             Source(s, "Lane width", s.Graphics.Any(g => g.DriverWidth.HasValue) ? "Windows and the NVIDIA driver" : "Windows");
+            Source(s, "USB devices and their speed", "The USB hubs in Windows");
             return s;
         }
 
@@ -76,23 +79,23 @@ namespace TweakBench.Tools
         // ------------------------------------------------------------------ the Windows device list
 
         [StructLayout(LayoutKind.Sequential)]
-        struct PropertyKey { public Guid Format; public uint Id; public PropertyKey(string format, uint id) { Format = new Guid(format); Id = id; } }
+        internal struct PropertyKey { public Guid Format; public uint Id; public PropertyKey(string format, uint id) { Format = new Guid(format); Id = id; } }
 
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
         static extern int CM_Get_Device_ID_List_SizeW(out uint length, string filter, uint flags);
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
         static extern int CM_Get_Device_ID_ListW(string filter, [Out] char[] buffer, uint length, uint flags);
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
-        static extern int CM_Locate_DevNodeW(out uint node, string id, uint flags);
+        internal static extern int CM_Locate_DevNodeW(out uint node, string id, uint flags);
         [DllImport("cfgmgr32.dll")]
         static extern int CM_Get_Parent(out uint parent, uint node, uint flags);
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
-        static extern int CM_Get_Device_IDW(uint node, StringBuilder buffer, int length, uint flags);
+        internal static extern int CM_Get_Device_IDW(uint node, StringBuilder buffer, int length, uint flags);
         [DllImport("cfgmgr32.dll")]
         static extern int CM_Get_DevNode_PropertyW(uint node, ref PropertyKey key, out uint type, byte[] buffer, ref uint size, uint flags);
 
         const string PciKeys = "{3AB22E31-8264-4b4e-9AF5-A8D2D8E33E62}", DeviceKeys = "{a45c254e-df1c-4efd-8020-67d146a850e0}";
-        static readonly PropertyKey BaseClass = new PropertyKey(PciKeys, 3), SubClass = new PropertyKey(PciKeys, 4), LinkWidth = new PropertyKey(PciKeys, 10), MaxLinkWidth = new PropertyKey(PciKeys, 12),
+        internal static readonly PropertyKey BaseClass = new PropertyKey(PciKeys, 3), SubClass = new PropertyKey(PciKeys, 4), LinkWidth = new PropertyKey(PciKeys, 10), MaxLinkWidth = new PropertyKey(PciKeys, 12),
             Description = new PropertyKey(DeviceKeys, 2), FriendlyName = new PropertyKey(DeviceKeys, 14), BusNumber = new PropertyKey(DeviceKeys, 23), DeviceAddress = new PropertyKey(DeviceKeys, 30);
 
         static byte[] Property(uint node, PropertyKey key)
@@ -104,19 +107,19 @@ namespace TweakBench.Tools
             return CM_Get_DevNode_PropertyW(node, ref key, out type, buffer, ref size, 0) == 0 ? buffer : null;
         }
 
-        static int? Number(uint node, PropertyKey key)
+        internal static int? Number(uint node, PropertyKey key)
         {
             byte[] b = Property(node, key);
             return b == null ? (int?)null : b.Length >= 4 ? BitConverter.ToInt32(b, 0) : b.Length > 0 ? b[0] : (int?)null;
         }
 
-        static string Text(uint node, PropertyKey key)
+        internal static string Text(uint node, PropertyKey key)
         {
             byte[] b = Property(node, key);
             return b == null ? "" : Encoding.Unicode.GetString(b).TrimEnd('\0').Trim();
         }
 
-        static List<string> PresentDevices(string deviceClass)
+        internal static List<string> PresentDevices(string deviceClass)
         {
             const uint Class = 0x200, Present = 0x100;
             uint length;

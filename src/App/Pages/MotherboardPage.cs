@@ -19,15 +19,19 @@ namespace TweakBench.App
     /// </summary>
     public sealed class MotherboardPage : PageBase
     {
-        const double BoardWidth = 640, SideWidth = 330, Gap = 18, StackBelow = 800;
+        const double BoardWidth = 720, RearWidth = BoardWidth / 2, SideWidth = 330, Gap = 18, Between = 14, StackBelow = 800, SideBySide = 1300;
+        /// <summary>Room for the rear ports, the board and the side panel next to each other.</summary>
+        public const double FullWidth = RearWidth + Between + BoardWidth + Gap + SideWidth;
 
         BoardView view;
         BoardDrawing drawing;
+        RearDrawing rear;
+        PortFinder finder;
         bool reading;
         string trying;
 
         readonly Grid layout = new Grid();
-        readonly StackPanel boardPanel = new StackPanel(), side = new StackPanel();
+        readonly StackPanel tools = new StackPanel(), rearPanel = new StackPanel(), boardPanel = new StackPanel(), side = new StackPanel();
         readonly StackPanel tryBody = new StackPanel();
         readonly Canvas overlay = new Canvas { IsHitTestVisible = false };
         Border tip;
@@ -35,13 +39,15 @@ namespace TweakBench.App
         // The slot under the mouse, and the one kept open by a click, a tap or the keyboard.
         Button hovered, pinned;
         ScrollViewer scroller;
-        bool stacked;
+        enum Shape { None, Row, SideBelow, BoardFirst }
+        Shape shape;
+        bool rearShown;
 
         public MotherboardPage(UiContext ctx) : base(ctx) { }
 
         public override string Id { get { return "motherboard"; } }
         public override string Title { get { return "Motherboard"; } }
-        public override string Subtitle { get { return "See what is in each slot, and what a new drive would do before you buy it."; } }
+        public override string Subtitle { get { return "See what is in each slot and rear USB port, and what a new drive would do before you buy it."; } }
         public override string Glyph { get { return "\uE950"; } }
 
         protected override FrameworkElement Build()
@@ -56,17 +62,20 @@ namespace TweakBench.App
             };
             overlay.Children.Add(tip);
 
+            finder = new PortFinder(Ctx, () => view, () => rear, DrawRear);
+            layout.Children.Add(tools);
+            layout.Children.Add(rearPanel);
             layout.Children.Add(boardPanel);
             layout.Children.Add(side);
-            Arrange(false);
+            Arrange(1000);
             var root = new Grid { Background = Brushes.Transparent };
             root.Children.Add(layout);
             root.Children.Add(overlay);
-            root.SizeChanged += (s, e) => { if (e.WidthChanged) Arrange(root.ActualWidth < StackBelow); PlaceTip(); };
+            root.SizeChanged += (s, e) => { if (e.WidthChanged) Arrange(root.ActualWidth); PlaceTip(); };
             root.PreviewMouseDown += (s, e) => { if (SlotOf(e.OriginalSource) == null) HideTip(); };
-            root.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape && tip.Visibility == Visibility.Visible) { HideTip(); e.Handled = true; } };
+            root.PreviewKeyDown += (s, e) => { if (e.Key != Key.Escape || tip.Visibility != Visibility.Visible && !finder.Active) return; if (tip.Visibility == Visibility.Visible) HideTip(); else finder.Stop(); e.Handled = true; };
             root.Loaded += (s, e) => WatchScrolling(root);
-            root.IsVisibleChanged += (s, e) => { if (!root.IsVisible) HideTip(); };
+            root.IsVisibleChanged += (s, e) => { if (root.IsVisible) return; HideTip(); if (finder.Active) finder.Stop(); };
 
             if (Ctx.IsDemo) Show(BoardMap.Resolve(BoardSamples.Hero()));
             else
@@ -80,6 +89,7 @@ namespace TweakBench.App
         void Refresh()
         {
             if (Ctx.IsDemo || reading) return;
+            if (finder.Active) finder.Stop();
             reading = true;
             BoardView result = null;
             Ctx.RunInBackground("Reading the motherboard", () => result = BoardMap.Resolve(BoardReader.Read(Ctx.System)),
@@ -105,19 +115,71 @@ namespace TweakBench.App
 
         // ------------------------------------------------------------------ layout
 
-        void Arrange(bool narrow)
+        /// <summary>
+        /// Row: rear ports, board and side panel next to each other. SideBelow: the side panel moves under them. BoardFirst: the board gets the full
+        /// width, with the rear ports and the side panel under it. A board without a rear picture skips SideBelow.
+        /// </summary>
+        void Arrange(double width)
         {
-            if (layout.ColumnDefinitions.Count > 0 && narrow == stacked) return;
-            stacked = narrow;
+            bool hasRear = rear != null;
+            Shape now = width < StackBelow ? Shape.BoardFirst : hasRear && width < SideBySide ? Shape.SideBelow : Shape.Row;
+            if (now == shape && hasRear == rearShown) return;
+            shape = now;
+            rearShown = hasRear;
             layout.ColumnDefinitions.Clear();
             layout.RowDefinitions.Clear();
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = narrow ? double.PositiveInfinity : BoardWidth });
-            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            if (narrow) layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            else layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SideWidth + Gap) });
-            Grid.SetColumn(side, narrow ? 0 : 1);
-            Grid.SetRow(side, narrow ? 1 : 0);
-            side.Margin = narrow ? new Thickness(0, Gap, 0, 0) : new Thickness(Gap, 0, 0, 0);
+            for (int i = 0; i < 3; i++) layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            // The board's column and its share of the space between are twice the rear column's, which makes both pictures the same height.
+            bool first = now == Shape.BoardFirst;
+            Column(hasRear ? 1 : 0, first ? double.PositiveInfinity : RearWidth + Between / 3);
+            Column(hasRear && first ? 1 : 2, first ? double.PositiveInfinity : hasRear ? BoardWidth + Between * 2 / 3 : BoardWidth);
+            if (now == Shape.Row) layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SideWidth + Gap) });
+            rearPanel.Visibility = hasRear ? Visibility.Visible : Visibility.Collapsed;
+            Place(tools, 0, 0, 3, new Thickness(0));
+            Place(rearPanel, first ? 2 : 1, 0, 1, first ? new Thickness(0, Gap, 0, 0) : new Thickness(0, 0, Between / 3, 0));
+            Place(boardPanel, 1, first ? 0 : 1, first ? 3 : 1, new Thickness(hasRear && !first ? Between * 2 / 3 : 0, 0, 0, 0));
+            if (now == Shape.Row) Place(side, 1, 2, 1, new Thickness(Gap, 0, 0, 0));
+            else Place(side, 2, first && hasRear ? 1 : 0, first && hasRear ? 2 : 3, new Thickness(first && hasRear ? Gap : 0, Gap, 0, 0));
+        }
+
+        void Column(double share, double most) { layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(share, share == 0 ? GridUnitType.Pixel : GridUnitType.Star), MaxWidth = most }); }
+
+        static void Place(FrameworkElement e, int row, int column, int columns, Thickness margin)
+        {
+            Grid.SetRow(e, row);
+            Grid.SetColumn(e, column);
+            Grid.SetColumnSpan(e, columns);
+            e.Margin = margin;
+        }
+
+        static FrameworkElement Heading(string title, string small)
+        {
+            var t = Ui.Text(title, "Text", true, 15);
+            if (small != null)
+            {
+                var run = new System.Windows.Documents.Run("   " + small) { FontWeight = FontWeights.Normal, FontSize = 12 };
+                run.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Muted");
+                t.Inlines.Add(run);
+            }
+            t.Margin = new Thickness(2, 0, 0, 7);
+            return t;
+        }
+
+        /// <summary>Draws the back of the PC from the current reading and the person's corrections.</summary>
+        void DrawRear()
+        {
+            if (hovered != null && hovered.Tag is RearPortView || pinned != null && pinned.Tag is RearPortView) HideTip();
+            RearPorts.Resolve(view, Ctx.Settings.RearPorts);
+            rearPanel.Children.Clear();
+            rear = null;
+            if (view.Rear.Count > 0)
+            {
+                rear = new RearDrawing(view) { MaxWidth = RearWidth };
+                AutomationProperties.SetName(rear, "Rear ports");
+                foreach (Button b in rear.Ports.Values) Wire(b);
+                rearPanel.Children.Add(Heading("Rear ports", "seen from behind the PC"));
+                rearPanel.Children.Add(rear);
+            }
         }
 
         /// <summary>Shows a reading. The tests call it with made-up ones.</summary>
@@ -126,35 +188,48 @@ namespace TweakBench.App
             HideTip();
             string keep = trying;
             view = v;
+            finder.Stop();
+            DrawRear();
+            tools.Children.Clear();
             trying = null;
             drawing = null;
             boardPanel.Children.Clear();
             side.Children.Clear();
             var buttons = Ui.Row(8, RefreshButton(), Ui.IconButton("\uE8C8", "Copy", Copy, "Ghost", "Copy the map as text, without serial numbers"));
+            Button identify = Ui.IconButton("\uE721", "Identify a port", finder.Start, "Ghost", "Plug something in and click where it is, to check or correct the rear ports");
+            identify.Margin = new Thickness(8, 0, 0, 0);
+            if (rear != null) buttons.Children.Add(identify);
             buttons.Margin = new Thickness(0, 0, 0, 10);
-            side.Children.Add(buttons);
+            tools.Children.Add(buttons);
+            tools.Children.Add(finder.Panel);
 
             if (v.Profile == null)
             {
                 boardPanel.Children.Add(Ui.Note("Tweak Bench has no drawing for this exact board (" + BoardNames.Board(v.Snapshot) + "), so here is what its firmware reports. Check the board's manual before you add a drive: a socket can share lanes with a graphics card.", "Info"));
                 boardPanel.Children.Add(ToolsUi.GroupCard("Slots", null, BoardMap.Unmatched(v.Snapshot).Select(r => Line(r.Key, r.Value)).DefaultIfEmpty(Ui.Para("The firmware lists no slots."))));
+                if (v.Snapshot.UsbPorts.Count > 0) boardPanel.Children.Add(ToolsUi.GroupCard("USB devices", null, v.OtherUsb.Select(UsbLine).DefaultIfEmpty(Ui.Para("Windows sees none on the ports."))));
             }
             else
             {
                 drawing = new BoardDrawing(v) { MaxWidth = BoardWidth };
                 AutomationProperties.SetName(drawing, "Motherboard map");
                 foreach (Button b in drawing.Slots.Values) Wire(b);
+                if (rear != null) boardPanel.Children.Add(Heading("Motherboard", null));
                 boardPanel.Children.Add(drawing);
                 var card = ToolsUi.GroupCard("Try a new drive", null, new UIElement[] { tryBody.Parent == null ? tryBody : Detach(tryBody) });
                 AutomationProperties.SetLiveSetting(tryBody, AutomationLiveSetting.Polite);
                 side.Children.Add(card);
                 side.Children.Add(Fold("All slots as a list", v.Slots.Select(x => Line(x.Heading, x.Detail == x.StateWord ? "" : x.Detail))));
+                if (v.OtherUsb.Count > 0) side.Children.Add(Fold("USB devices not on the back", v.OtherUsb.Select(UsbLine)));
             }
             side.Children.Add(Fold("About this map", About(v)));
+            Arrange(layout.ActualWidth > 0 ? layout.ActualWidth : 1000);
             if (drawing != null) Try(keep != null && BoardMap.Preview(v, keep).Allowed ? keep : null);
         }
 
         static UIElement Detach(FrameworkElement e) { ((Panel)e.Parent).Children.Remove(e); return e; }
+
+        static FrameworkElement UsbLine(UsbSocket s) { return Line(UsbNames.Full(s.Device), RearPorts.Line(s)); }
 
         static FrameworkElement Line(string head, string text)
         {
@@ -186,6 +261,7 @@ namespace TweakBench.App
             {
                 yield return Line("What it cannot tell", "Fewer lanes does not say how much slower a card gets. Whether a drive fits under a cooler or a large graphics card is not known either.");
                 foreach (string n in v.Profile.Notes) yield return Line("Slot names", n);
+                if (v.Profile.RearNote.Length > 0) yield return Line("Rear ports", v.Profile.RearNote);
             }
             yield return Line("Where it comes from", string.Join(Environment.NewLine, s.Sources.Select(x => x.Key + ": " + x.Value)));
             if (v.Profile != null)
@@ -271,6 +347,14 @@ namespace TweakBench.App
         /// <summary>A click, a tap, Enter or Space: keeps the pop-up open, and tries a drive when the socket allows it.</summary>
         void Choose(Button b)
         {
+            var port = b.Tag as RearPortView;
+            if (port != null)
+            {
+                if (finder.Choose(port)) return; // the picture may have been drawn again
+                pinned = b;
+                UpdateTip();
+                return;
+            }
             pinned = b;
             string id = ((BoardSlotView)b.Tag).Id;
             if (BoardMap.Preview(view, id).Allowed) Try(id);
@@ -287,10 +371,21 @@ namespace TweakBench.App
             UpdateTip();
         }
 
+        /// <summary>For the screenshots: the same as pointing at a rear port.</summary>
+        public void PointAtRear(string id)
+        {
+            HideTip();
+            pinned = rear.Ports[id];
+            UpdateTip();
+        }
+
+        /// <summary>For the screenshots and tests, which make up what gets plugged in.</summary>
+        public PortFinder Finder { get { return finder; } }
+
         static Button SlotOf(object source)
         {
             for (var d = source as DependencyObject; d != null; d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
-                if (d is Button && ((Button)d).Tag is BoardSlotView) return (Button)d;
+                if (d is Button && ((Button)d).Tag is MapSpot) return (Button)d;
             return null;
         }
 
@@ -300,7 +395,7 @@ namespace TweakBench.App
         {
             Button b = hovered ?? pinned;
             if (b == null) { tip.Visibility = Visibility.Collapsed; return; }
-            var x = (BoardSlotView)b.Tag;
+            var x = (MapSpot)b.Tag;
             tipHeading.Text = x.Heading;
             tipText.Text = x.Detail;
             tip.Visibility = Visibility.Visible;
@@ -328,6 +423,12 @@ namespace TweakBench.App
             tip.InvalidateMeasure();
             tip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Point at = TipPosition(slot, tip.DesiredSize, room);
+            if (b.Tag is RearPortView)
+            {
+                // Beside the panel, so that it covers no other port.
+                double x = rear.TransformToVisual(overlay).TransformBounds(new Rect(0, 0, rear.ActualWidth, rear.ActualHeight)).Right + 9;
+                if (x + tip.DesiredSize.Width <= room.Right - 6) at = new Point(x, Math.Max(room.Top + 6, Math.Min(slot.Top + (slot.Height - tip.DesiredSize.Height) / 2, room.Bottom - 6 - tip.DesiredSize.Height)));
+            }
             Canvas.SetLeft(tip, at.X);
             Canvas.SetTop(tip, at.Y);
         }

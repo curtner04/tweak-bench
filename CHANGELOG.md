@@ -1,5 +1,13 @@
 # Tweak Bench changelog
 
+## 1.24.0 - 2026-12-22
+
+- The **Motherboard** page now shows the ports on the back of your PC next to the board, seen from behind. Each USB port shows what is plugged in and the port's top speed. Point at one, tap it or press Tab to compare the two, such as "A 12 Mbps receiver in a 10 Gbps port. That is all it needs."
+- Blue is in use and green is free. A port turns amber only when the device and the port could both go faster, or when Windows could not start the device. A slow device in a fast port is normal and stays blue. A drive that is held back by a USB 2.0 hub is named in the text.
+- New **Identify a port** button: plug something in, then click where you put it. Windows does not say which port is which, so this confirms or corrects the picture. Corrections are saved with your settings and can be undone.
+- Front ports and USB devices inside the case are in a list. Boards without a picture get a list of all their USB devices, and `--motherboard` prints the ports too.
+- On a wide window the page puts the rear ports, the board and "Try a new drive" in one row.
+
 ## 1.23.0 - 2026-12-22
 
 - New **Motherboard** page: a simple picture of your own board with what is in each slot. Blue is installed, grey is an empty memory socket, green is a free drive socket and amber is a free drive socket that shares lanes with a graphics card. Point at a slot, tap it or press Tab to see one plain sentence, such as "Adding a drive here would disable your RTX 3070."

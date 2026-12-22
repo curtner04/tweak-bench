@@ -20,7 +20,7 @@ namespace TweakBench.App
     public sealed class BoardDrawing : Viewbox
     {
         const string BoardFill = "#111b24", BoardLine = "#35495a", Part = "#1b2936", Grey = "#a2b1c1", White = "#e2e9f1", Blue = "#96ceff";
-        const string SlotTemplate = "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Grid Background='Transparent'><ContentPresenter/></Grid></ControlTemplate>";
+        internal const string SlotTemplate = "<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'><Grid Background='Transparent'><ContentPresenter/></Grid></ControlTemplate>";
 
         public readonly Dictionary<string, Button> Slots = new Dictionary<string, Button>();
         readonly Dictionary<string, Rectangle> outlines = new Dictionary<string, Rectangle>();
@@ -161,10 +161,10 @@ namespace TweakBench.App
 
         // ------------------------------------------------------------------ helpers
 
-        static Brush Paint(string colour) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colour)); b.Freeze(); return b; }
+        internal static Brush Paint(string colour) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colour)); b.Freeze(); return b; }
 
         /// <summary>One bold line that shrinks to fit (to 65%), then ends in "...". The full text is in the pop-up and the list.</summary>
-        static TextBlock Words(string text, double size, string colour, double room)
+        internal static TextBlock Words(string text, double size, string colour, double room)
         {
             var t = new TextBlock { Text = text, FontFamily = new FontFamily("Segoe UI"), FontWeight = FontWeights.Bold, FontSize = size, Foreground = Paint(colour), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
             t.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -174,7 +174,7 @@ namespace TweakBench.App
             return t;
         }
 
-        static void Put(Canvas canvas, FrameworkElement e, BoardRect r)
+        internal static void Put(Canvas canvas, FrameworkElement e, BoardRect r)
         {
             e.Width = r.Width;
             e.Height = r.Height;
@@ -184,7 +184,7 @@ namespace TweakBench.App
         }
 
         /// <summary>Puts the middle of the capital letters at (x, y).</summary>
-        static void Center(Canvas canvas, TextBlock t, double x, double y)
+        internal static void Center(Canvas canvas, TextBlock t, double x, double y)
         {
             t.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             Canvas.SetLeft(t, x - t.DesiredSize.Width / 2);
