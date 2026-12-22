@@ -74,6 +74,7 @@ namespace TweakBench.App
                 if (args.Length > 0 && args[0] == TweakBench.Tools.ShareAgentControl.Argument) return RunShareAgent();
                 if (args.Length > 0 && args[0] == "--resource-report") return RunResourceReport(args);
                 if (args.Length > 0 && args[0] == "--network-check") return RunNetworkCheck(args);
+                if (args.Length > 0 && args[0] == "--motherboard") return RunMotherboard(args);
                 if (args.Length > 0 && args[0] == "--network-report") return RunNetworkReport(args);
                 if (args.Length > 0 && args[0] == "--network-mark") return RunNetworkMark(args);
                 if (args.Length > 0 && args[0] == "--network-bufferbloat") return RunNetworkLoad(args, false);
@@ -433,6 +434,15 @@ namespace TweakBench.App
             var report = TweakBench.Tools.NetworkCheck.Run(7, null, CancellationToken.None);
             WriteReport(report.Text("Tweak Bench " + Release.Version + " network check"), file);
             return report.Count(TweakBench.Tools.CheckStatus.Problem) > 0 ? 2 : 0;
+        }
+
+        /// <summary>--motherboard [file]: what is in each slot, as text (read-only, no serial numbers). Exit code 2 when something could not be read.</summary>
+        static int RunMotherboard(string[] args)
+        {
+            string file = args.Skip(1).FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
+            var view = TweakBench.Tools.BoardMap.Resolve(TweakBench.Tools.BoardReader.Read(new RealSystem()));
+            WriteReport(TweakBench.Tools.BoardMap.Report(view, "Tweak Bench " + Release.Version + " motherboard map"), file);
+            return view.Snapshot.Problems.Count > 0 ? 2 : 0;
         }
 
         /// <summary>--network-report [--days N] [--all] [file]: what the drop monitor recorded, with likely causes (read-only). Counts from the latest fresh start unless --all.</summary>

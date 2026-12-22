@@ -81,6 +81,7 @@ Use **⋯ → Exit Tweak Bench** or right-click the tray icon and choose **Exit 
 | Network health | Check my network: Wi-Fi signal and channel, router, internet and DNS tested separately, with where the trouble is and what to do, plus Windows' record of recent drops. Drop monitor: logs every drop and blip in the background with its likely cause, and compares before and after changes you mark. Double NAT check |
 | Diagnostics | Run diagnostic: graphics card (device status, NVIDIA sensors, driver resets and Xid errors), memory and processor load tests, drive health, battery wear, device problems and stability. Watch while you play: samples an NVIDIA card every second under load |
 | What's using my PC | Right now: apps (their processes added up) by processor, graphics card and memory use, with each card's power, plain findings and an End button. Timeline: an optional background recorder notes card power every second and the busiest apps every 5 seconds, so after a UPS alarm or a freeze you can look back at what ran; kept 30 days by default |
+| Motherboard | A picture of your own board: what is in each slot, which drive sockets are free, and what a new drive would do to the graphics cards' lanes (read-only preview). Drawn for the ASUS ROG CROSSHAIR X870E HERO; other boards get a list |
 | GPU power limit | Cap the most power each NVIDIA card may draw (per card or all cards at once, as a share of the default), with live draw, reset to default, and an optional start-up task that sets the limits again after a restart. Needs administrator rights; uses nvidia-smi from the NVIDIA driver |
 | Other PCs | See which settings your other PCs on the same network have and tick yes or no for each one to copy here, then review and apply as usual. PCs pair once with a 6-digit code; a PC can only read another's settings, never change them. Settings that depend on the PC (power plans, hibernate, GPU power limits) are flagged and never ticked for you |
 | History | Recorded tweaks, undo for eligible changes, local snapshots and saved profiles |
@@ -276,6 +277,7 @@ It needs a Windows Firewall rule (added when you turn sharing on with administra
 | `--changelog` | Prints the changelog |
 | `--audit [file]` | Read-only report of every tweak's state on this PC |
 | `--apply-profile <profile.json> --scope machine\|user [--dry-run] [--report <file.json>]` | Applies a saved profile with no window (see below) |
+| `--motherboard [file]` | What is in each motherboard slot, as text (read-only, no serial numbers; exit code 2 when something could not be read) |
 | `--network-check [file]` | Network health check as text (read-only; exit code 2 when a problem was found) |
 | `--network-report [--days N] [--all] [file]` | What the drop monitor recorded, with likely causes; from the latest fresh start unless `--all` |
 | `--network-bufferbloat [file]` / `--network-burst [N] [file]` | The stress tests as text (they send real traffic; exit code 2 on a problem) |
@@ -325,6 +327,7 @@ administrators change. Without administrator rights the `user` run reports them 
 - Run `powershell -NoProfile -STA -File tests\TrayUi.ps1` after building to test close and restore behavior on a private desktop. The shell icon, tray menu and replacement launches are simulated.
 - Run `powershell -NoProfile -STA -File tests\LensUi.ps1` after building for the off-screen Storage Lens smoke test. It uses a private fixture and never shows a window. The headless cleanup suite removes only its own synthetic files.
 - Run `powershell -NoProfile -STA -File tests\CatalogUi.ps1` and `powershell -NoProfile -STA -File tests\ResourceUi.ps1` to check the app lists and sortable resource headings with off-screen demo data.
+- Run `powershell -NoProfile -STA -File tests\BoardUi.ps1` to check the motherboard map (pop-ups, keyboard, selection, resizing, screen reader names) with made-up readings.
 - Installers are made only by the 4:00 AM Daily App Installer Queue (`C:\dev\App Maintenance`, app code **TB**).
 - `DESIGN.md` describes the architecture, catalog rules and file layout.
 

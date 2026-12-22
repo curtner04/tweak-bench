@@ -391,6 +391,21 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
 - **Timeline** (`ResourceTimeline`, pure): buckets, top apps, busiest moments, gaps and the text report used by the page, Copy report
   and `--resource-report [--hours N] [--at TIME [--minutes N]]`. `ResourceChart` draws card power plus stacked CPU, GPU and memory
   lanes on one time axis.
+## Motherboard (src\Tools\Board*.cs, src\App\Pages\MotherboardPage.cs, src\App\Pages\BoardDrawing.cs)
+
+- Read-only. `BoardReader` fills a `BoardSnapshot` off the UI thread: the raw SMBIOS table (`GetSystemFirmwareTable`, types 2, 9 and 17), PCI
+  devices and link widths (cfgmgr32), drive sizes (WMI, 10 s limit) and widths from nvidia-smi (15 s limit). Each part fails alone. No serial
+  number or device id is kept. The reading stays in memory until Refresh.
+- `BoardMap.Resolve` ties a device to a slot by PCI address: the nearest address on the device's path to the root that a type 9 row also gives.
+  `Win32_SystemSlot` is not used, because it reads those address bytes one position off.
+- A board is drawn only when manufacturer, product and revision match a `BoardProfile` exactly. Other boards get the firmware's own list. To add a
+  board, add a profile to `BoardProfiles`: coordinates, firmware names and a complete lane table from the maker's manual. Made-up layouts belong in tests.
+- Never guess. A socket is Free or Shared only when the profile covers the processor, both cards are present, the measured widths equal the
+  documented ones, every drive was matched and the shared sockets were read. Otherwise it is Unknown, with the reason.
+- `BoardMap.Preview` adds a drive to a copy of the sockets in use. The detected state is never changed.
+- The drawing keeps the approved dark look in both themes. Every slot is a Button; the state is always in words as well as colour, and Unknown and
+  Disabled have dashed outlines. The pop-up is drawn in the page (not a ToolTip) so touch, keyboard, Escape and screenshots work the same way.
+
 ## GPU power limit (src\Tools\GpuPower.cs, src\App\Pages\GpuPowerPage.cs)
 
 - Reads `nvidia-smi --query-gpu=index,name,uuid,power.draw,power.limit,power.default_limit,power.min_limit,power.max_limit

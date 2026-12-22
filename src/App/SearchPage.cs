@@ -16,7 +16,7 @@ namespace TweakBench.App
         StackPanel list;
         string query = "";
         int found, hiddenAdvanced;
-        bool offerNotifications, offerStorage;
+        bool offerNotifications, offerStorage, offerBoard;
 
         public SearchPage(UiContext ctx, TweakModel model) : base(ctx) { this.model = model; }
 
@@ -29,6 +29,7 @@ namespace TweakBench.App
             {
                 if (string.IsNullOrWhiteSpace(query)) return "Type in the search box to find a tweak by what it does.";
                 if (found == 0 && offerStorage) return "Open Storage Lens to see what is taking up space.";
+                if (found == 0 && offerBoard) return "Open Motherboard to see what is in each slot.";
                 if (found == 0 && offerNotifications) return "Notification pop-ups can be moved on the System & desktop page.";
                 if (found == 0) return "No tweak matches \"" + query.Trim() + "\".";
                 return found + (found == 1 ? " tweak matches" : " tweaks match") + " \"" + query.Trim() + "\".";
@@ -76,6 +77,8 @@ namespace TweakBench.App
 
             const string storage = "storage lens disk drives space cleanup clean up temp files folders size largest games steam epic duplicates caches screenshots models uninstall";
             offerStorage = words.Any(w => w.Length >= 3) && words.All(storage.Contains);
+            const string board = "motherboard map board slots sockets free empty m.2 nvme ssd pcie lanes memory ram dimm add new drive upgrade";
+            offerBoard = words.Any(w => w.Length >= 3) && words.All(board.Contains);
             list.Children.Clear();
             if (offerStorage)
             {
@@ -83,6 +86,13 @@ namespace TweakBench.App
                 open.HorizontalAlignment = HorizontalAlignment.Left;
                 list.Children.Add(Ui.Card(Ui.Stack(8, Ui.Text("Storage Lens", "Text", true, 14),
                     Ui.Para("Find large folders, check game activity and review cleanup options."), open)));
+            }
+            if (offerBoard)
+            {
+                var open = Ui.Button("Open Motherboard", () => Ctx.Navigate("motherboard"), "Small");
+                open.HorizontalAlignment = HorizontalAlignment.Left;
+                list.Children.Add(Ui.Card(Ui.Stack(8, Ui.Text("Motherboard", "Text", true, 14),
+                    Ui.Para("See what is in each slot, and what a new drive would do."), open)));
             }
             cards.Clear();
             if (offerNotifications) list.Children.Add(NotificationResult());
