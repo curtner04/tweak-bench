@@ -297,7 +297,7 @@ namespace TweakBench.Tools
             bool often = apps[0].Count() >= 5;
             c.Set(often ? CheckStatus.Warning : CheckStatus.Info, often ? apps[0].Key + " crashed or stopped answering " + apps[0].Count() + " times in the last " + days + " days."
                 : Cmd.Plural(apps.Count, "program", "programs") + " crashed or stopped answering in the last " + days + " days.");
-            foreach (var a in apps.Take(5)) c.Details.Add(a.Key + ": " + (a.Count() == 1 ? "once" : a.Count() + " times") + ", last on " + EventAnalyzer.When(a.Max(e => e.Time), null, DateTime.Now));
+            foreach (var a in apps.Take(5)) c.Details.Add(a.Key + ": " + (a.Count() == 1 ? "once" : a.Count() + " times") + ", last at " + EventAnalyzer.When(a.Max(e => e.Time), null, DateTime.Now));
             return c;
         }
 

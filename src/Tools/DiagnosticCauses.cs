@@ -218,7 +218,7 @@ namespace TweakBench.Tools
             GraphicsDriver(c, x, "The graphics driver");
             Cause(c, "heat", "The card is too hot", "Look at the temperature above. Clean the fans and vents.");
             Cause(c, "power", x.Power.HasBattery ? "The charger" : "The power supply or its cables", x.Power.HasBattery ? "Use the original charger, plugged into the wall." : "Check that the card's power plugs are pushed all the way in.");
-            Cause(c, "card", "The card is failing", "The likely answer once everything above is ruled out. Use Copy report for a warranty claim.");
+            Cause(c, "card", "The card is failing", "The likely answer once everything else is ruled out. Use Copy report for a warranty claim.");
         }
 
         static void GraphicsSlower(DiagCheck c, DiagContext x)
