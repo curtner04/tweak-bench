@@ -138,7 +138,7 @@ namespace TweakBench.Tools
             Cause(c, "overclock", "An overclock or undervolt is not stable", "Set the processor back to standard in the BIOS and in any tuning app, then test again.");
             MemoryProfile(c, x);
             Cause(c, "heat", "It is too hot", "Check that every fan spins and that vents are clear.");
-            Cause(c, "hardware", "The processor is faulty", "The likely answer once everything above is ruled out. Use Copy report for a warranty claim.");
+            Cause(c, "hardware", "The processor is faulty", "The likely answer once everything else is ruled out. Use Copy report for a warranty claim.");
         }
 
         static void MemoryProfile(DiagCheck c, DiagContext x)
@@ -191,7 +191,7 @@ namespace TweakBench.Tools
             Cause(c, "overclock", "A graphics overclock or undervolt", "Set it back to standard in MSI Afterburner, the NVIDIA app or the laptop maker's app.");
             Cause(c, "one-game", "One game or program", "If it only ever happens in one of them, update it or lower its settings.").With("Open Event viewer", "page:events", "See what ran and what else was logged at the time");
             Cause(c, "heat", "The card is too hot, or its power is not steady", "Use \"Watch while you play\" on this page to see its temperature and slowdowns under load.");
-            var card = Cause(c, "card", "The card is failing", "The likely answer once everything above is ruled out. Use Copy report for a warranty claim.");
+            var card = Cause(c, "card", "The card is failing", "The likely answer once everything else is ruled out. Use Copy report for a warranty claim.");
             if (c.Kind == "hardware") card.Found("The driver logged error codes that usually come from the hardware.", true);
         }
 
