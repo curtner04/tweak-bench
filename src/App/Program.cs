@@ -69,6 +69,7 @@ namespace TweakBench.App
                 if (args.Length > 0 && args[0] == "--audit") return RunAudit(args);
                 if (args.Length > 0 && args[0] == "--event-report") return RunEventReport(args);
                 if (args.Length > 0 && args[0] == "--diagnose") return RunDiagnose(args);
+                if (args.Length > 0 && args[0] == TweakBench.Tools.GpuTest.Argument) return TweakBench.Tools.GpuTest.RunProcess(args, WriteOut);
                 if (args.Length > 0 && args[0] == TweakBench.Tools.NetMonitorControl.Argument) return RunNetMonitor();
                 if (args.Length > 0 && args[0] == TweakBench.Tools.ResourceRecorderControl.Argument) return RunResourceRecorder();
                 if (args.Length > 0 && args[0] == TweakBench.Tools.ShareAgentControl.Argument) return RunShareAgent();
@@ -348,20 +349,26 @@ namespace TweakBench.App
             return 0;
         }
 
-        /// <summary>--diagnose [--quick] [--watch SECONDS] [file]: runs the diagnostic (or watches the graphics card) and writes the report as text.</summary>
+        /// <summary>--diagnose [--quick | --deep] [--gpu SECONDS] [--watch SECONDS] [file]: runs the diagnostic (or watches the graphics card) and writes the report as text.</summary>
         static int RunDiagnose(string[] args)
         {
             string file = null;
-            bool quick = false;
-            int watch = 0;
+            bool quick = false, deep = false;
+            int watch = 0, gpu = 0;
             for (int i = 1; i < args.Length; i++)
             {
                 if (args[i] == "--quick") { quick = true; continue; }
+                if (args[i] == "--deep") { deep = true; continue; }
+                if (args[i] == "--gpu" && i + 1 < args.Length) { int.TryParse(args[++i], out gpu); continue; }
                 if (args[i] == "--watch" && i + 1 < args.Length) { int.TryParse(args[++i], out watch); continue; }
                 if (!args[i].StartsWith("--", StringComparison.Ordinal)) file = args[i];
             }
             var opts = new TweakBench.Tools.DiagOptions();
             if (quick) { opts.CpuSeconds = 5; opts.MemoryMb = 256; }
+            if (deep) TweakBench.Tools.DiagPreset.Thorough.Fill(opts);
+            if (gpu > 0) opts.GpuSeconds = gpu;
+            opts.Exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+            opts.System = new RealSystem();
             var report = watch > 0 ? TweakBench.Tools.Diagnostics.WatchGpu(watch, CancellationToken.None, null) : TweakBench.Tools.Diagnostics.Run(opts, null, CancellationToken.None);
             string text = report.Text("Tweak Bench " + Release.Version + (watch > 0 ? " graphics card watch" : " diagnostic"));
             if (file != null) File.WriteAllText(file, text, new UTF8Encoding(false)); else WriteOut(text);

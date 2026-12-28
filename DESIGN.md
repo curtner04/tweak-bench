@@ -368,6 +368,21 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
 - **Page**: toolbar (Check my network, Stop, Copy report, Choose DNS… = Network page), the monitor card (switch, live status from
   `status.json` every 2 s, report range, Show drop report, Mark a change…, Open log folder) and results drawn by `DiagnosticsPage.RenderChecks`.
 
+## Diagnostics (src\Tools\Diagnostic*.cs, PowerState.cs, DriverFinder.cs, src\App\Pages\DiagnosticsPage.cs)
+
+- `Diagnostics.Run` runs `DiagPart` steps and tags every check with its part, so **Run this test again** runs one part and `DiagReport.Merge` swaps
+  it in. `DiagCheck.Id` is the stable name used for comparing runs and for remembered answers; never rename one. `FromLogs` marks findings from
+  Windows' records (`LastSeen` is the newest event), which the headline and the summary list keep apart from this run's tests.
+- `DiagCauses.Apply` (pure) fills "What it could be". Rule a cause out (`NotIt`) only when the measurement proves it; otherwise use `Found` with
+  what was measured. Causes that only the person can check stay open.
+- `DiagNotes` (`diagnostics.json`) keeps ticks and explained events for 60 days, tied to the machine name because Export configuration carries the file.
+- `DriverFinder` uses the Windows Update agent (COM, through PowerShell). Only a parsed GUID may reach the elevated install script.
+- **Load tests**: `DeepTests.cs` (each core alone through thread affinity, memory patterns, what Windows logged meanwhile, Windows' files), `GpuTest.cs`
+  (DirectX 11 compute and pixel shaders through COM function tables, in a child process `--gpu-test INDEX SECONDS` that writes `P` progress lines and one
+  `R` JSON line). Every GPU slice stays near 25 to 40 ms: Windows resets a card after 2 s. Memory tests always leave `ReserveMb` free.
+- **Sound**: `AudioTest.cs` (WASAPI). `Verdict` and `ToneLevel` are pure. Never save a recording or change the volume.
+- `PowerMode` uses `PowerSetUserConfiguredACPowerMode` (Windows 11) and falls back to the overlay functions.
+
 ## What's using my PC (src\Tools\Resource*.cs, src\App\Pages\Resources*.cs)
 
 - **Sampler** (`ResourceSampler.cs`): one `NtQuerySystemInformation(SystemProcessInformation)` call per sample gives every

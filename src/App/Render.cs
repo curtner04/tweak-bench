@@ -172,6 +172,14 @@ namespace TweakBench.App
                 win.Height = 1900;
                 Settle(win);
                 shot("33-diagnostics");
+                var diagScroll = Find<System.Windows.Controls.ScrollViewer>(window.Window).FirstOrDefault(sv => sv.Content is FrameworkElement && sv.VerticalScrollBarVisibility == System.Windows.Controls.ScrollBarVisibility.Visible && sv.ViewportHeight > 200);
+                for (int part = 2; diagScroll != null && part <= 12 && diagScroll.VerticalOffset + diagScroll.ViewportHeight < diagScroll.ExtentHeight - 8; part++)
+                {
+                    diagScroll.ScrollToVerticalOffset(diagScroll.VerticalOffset + diagScroll.ViewportHeight - 60);
+                    Settle(win);
+                    shot("33-diagnostics-" + part);
+                }
+                if (diagScroll != null) diagScroll.ScrollToHome();
                 win.Height = Height;
                 Settle(win);
             });
