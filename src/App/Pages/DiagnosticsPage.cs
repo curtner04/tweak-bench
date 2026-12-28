@@ -285,7 +285,7 @@ namespace TweakBench.App
         {
             var b = Ui.Button(label, click, "Small", string.IsNullOrEmpty(tip) ? null : tip);
             b.Margin = new Thickness(0, 0, 8, 6);
-            b.IsEnabled = !running && !Ctx.IsDemo;
+            b.IsEnabled = !running;    // in the demo Do and Start refuse
             panel.Children.Add(b);
         }
 
@@ -305,14 +305,26 @@ namespace TweakBench.App
             string status = k.Measured ? "Ruled out by this run. " : k.RuledOutAt.HasValue ? "You ruled this out on " + k.RuledOutAt.Value.ToString("d MMM") + ". " : "";
             string detail = (status + k.Evidence + (k.Open && k.How.Length > 0 ? (k.Evidence.Length > 0 ? " " : "") + k.How : "")).Trim();
             if (detail.Length > 0) text.Children.Add(Ui.Para(detail, "Muted", 12));
-            var box = new CheckBox { Content = text, IsChecked = !k.Open, IsEnabled = !k.Measured && !Ctx.IsDemo, VerticalContentAlignment = VerticalAlignment.Top, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            if (k.Measured)
+            {
+                // Settled by the test: a tick to read, not a box to press.
+                var done = new DockPanel { Margin = new Thickness(7, 8, 0, 0), LastChildFill = true };
+                var tick = Ui.Glyph("\uE73E", 14, "Good");
+                tick.VerticalAlignment = VerticalAlignment.Top;
+                tick.Margin = new Thickness(2, 2, 10, 0);
+                done.Children.Add(tick);
+                done.Children.Add(text);
+                return done;
+            }
+            // The wrapping check box style: hints are full sentences.
+            var box = Ui.Style(new CheckBox { Content = text, IsChecked = !k.Open }, "AppChoice");
             System.Windows.Automation.AutomationProperties.SetName(box, "Ruled out: " + k.Text);
             box.Click += (s, e) => { notes.SetRuledOut(c.Id, k.Id, box.IsChecked == true, DateTime.Now); SaveNotes(); Judge(false); Render(); Jump(c); };
-            var row = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            var row = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
             row.Children.Add(box);
             if (k.Open && k.Actions.Count > 0)
             {
-                var buttons = new WrapPanel { Margin = new Thickness(28, 6, 0, 0) };
+                var buttons = new WrapPanel { Margin = new Thickness(33, 2, 0, 0) };
                 foreach (var a in k.Actions) { var act = a; AddButton(buttons, a.Label, () => Do(c, act), a.Tip); }
                 row.Children.Add(buttons);
             }
@@ -338,6 +350,7 @@ namespace TweakBench.App
             try
             {
                 if (t.StartsWith("page:", StringComparison.Ordinal)) { Ctx.Navigate(t.Substring(5)); return; }
+                if (Ctx.IsDemo) return;
                 if (t.StartsWith("retest:", StringComparison.Ordinal)) { Start(false, (DiagPart)int.Parse(t.Substring(7))); return; }
                 if (t == "memdiag") { OpenMemoryDiagnostic(); return; }
                 if (t == "drivers") { FindDrivers(c); return; }
@@ -361,7 +374,7 @@ namespace TweakBench.App
         void RestorePowerMode()
         {
             if (notes == null) notes = DiagNotes.Load();
-            var before = notes.PowerModeBefore;
+            var before = Ctx.IsDemo ? null : notes.PowerModeBefore;
             if (!before.HasValue) return;
             string error = PowerMode.Set(before.Value, PowerState.Read(false).PluggedIn != false);
             if (error == null) { notes.PowerModeBefore = null; SaveNotes(); }

@@ -1,6 +1,6 @@
 # Tweak Bench changelog
 
-## 1.25.0 - 2026-12-28
+## 1.26.0 - 2026-12-28
 
 - **Diagnostics** says what it found and why. The top of the result lists every finding in one sentence with a **Show** button, and keeps what this run measured apart from what Windows recorded in the weeks before, with the date it last happened. A single stop without a crash record is now "Worth a look" instead of "Problem", because it is most often a power cut.
 - **I know what this was** on a finding from Windows' records stops counting it. If it happens again, it comes back.

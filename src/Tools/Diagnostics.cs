@@ -623,7 +623,7 @@ namespace TweakBench.Tools
                 // One stop with no crash record is most often a power cut or the reset button: worth a look, not a proven fault.
                 bool bad = list.Any(i => i.Importance == Importance.Serious) && !(m.Item1 == "power-loss" && n == 1);
                 c.Set(bad ? CheckStatus.Problem : CheckStatus.Warning, list.Count == 1 ? list[0].Headline ?? list[0].Title : n + " in " + span + ".");
-                if (list.Count > 1) foreach (var i in list.Take(4)) c.Details.Add(EventAnalyzer.When(i.Time, null, to) + ": " + i.Title);
+                if (list.Count > 1) foreach (var i in list.Take(4)) c.Details.Add(EventAnalyzer.When(i.LastTime ?? i.Time, null, to) + ": " + i.Title);
                 // Stops get the "It could be" list instead of the same advice as running text.
                 if (m.Item1 != "power-loss" && m.Item1 != "freeze" && m.Item1 != "thermal") foreach (string s in list.SelectMany(i => i.Steps).Distinct().Take(3)) c.Advice.Add(s);
                 checks.Add(c);
@@ -655,7 +655,8 @@ namespace TweakBench.Tools
             bool serious = bad.Any(d => { long k = Lng(d, "ConfigManagerErrorCode"); return k == 43 || k == 10 || k == 31 || k == 39; });
             Func<ManagementBaseObject, string> label = d => Str(d, "Name").Length > 0 ? Str(d, "Name") : "Unknown device";
             c.Set(serious ? CheckStatus.Warning : CheckStatus.Info, bad.Count == 1 ? label(bad[0]) + ": " + DeviceCode(Lng(bad[0], "ConfigManagerErrorCode")) + "." : bad.Count + " devices have a problem.");
-            foreach (var d in bad) { c.HardwareIds.AddRange(Strs(d, "HardwareID")); c.HardwareIds.AddRange(Strs(d, "CompatibleID")); }
+            // A device that never answered over USB has no real id to look a driver up with, and a driver is not what it needs.
+            foreach (var d in bad.Where(d => !Str(d, "Name").StartsWith("Unknown USB Device", StringComparison.OrdinalIgnoreCase))) { c.HardwareIds.AddRange(Strs(d, "HardwareID")); c.HardwareIds.AddRange(Strs(d, "CompatibleID")); }
             if (bad.Any(d => IsRazer(label(d), Strs(d, "HardwareID"))))
                 c.Advice.Add("This looks like a part of Razer's own software. Repairing or reinstalling Razer Synapse usually puts its driver back.");
             if (bad.Count == 1) { string id = Strs(bad[0], "HardwareID").FirstOrDefault(); if (id != null) c.Details.Add("Hardware id: " + id); }
