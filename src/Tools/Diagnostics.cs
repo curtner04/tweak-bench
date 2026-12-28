@@ -132,7 +132,7 @@ namespace TweakBench.Tools
             return first + (logs.Count == 0 ? "" : " Windows' records from the last weeks also show: " + Names(logs) + ".");
         }
 
-        static string Names(List<DiagCheck> list) { return string.Join("; ", list.Select(c => c.Area.ToLowerInvariant() + " (" + char.ToLowerInvariant(c.Name[0]) + c.Name.Substring(1) + ")")); }
+        static string Names(List<DiagCheck> list) { return string.Join("; ", list.Select(c => (c.Area.StartsWith("Windows") ? c.Area : c.Area.ToLowerInvariant()) + " (" + char.ToLowerInvariant(c.Name[0]) + c.Name.Substring(1) + ")")); }
 
         /// <summary>Puts freshly tested parts into this report, noting what each check said before.</summary>
         public void Merge(DiagReport again, DiagPart parts)
@@ -331,7 +331,7 @@ namespace TweakBench.Tools
 
         static void GpuLoad(DiagReport r, DiagOptions o, CancellationToken ct, Action<string> say)
         {
-            var cards = GpuTest.Adapters();
+            var cards = GpuTest.Distinct(GpuTest.Adapters(), r.Context.GraphicsNames);
             if (cards.Count == 0) { r.Checks.Add(new DiagCheck(Graphics, "Stress test") { Id = "gpu.load" }.Set(CheckStatus.Skipped, "DirectX lists no graphics card.")); return; }
             string smi = NvidiaSmi();
             foreach (var card in cards)
@@ -669,7 +669,7 @@ namespace TweakBench.Tools
             var seen = resets.Concat(nv).Concat(live).Select(e => e.Time).ToList();
             if (seen.Count > 0) g.LastSeen = seen.Max();
             if (resets.Count > 0) g.Details.Add(resets.Count + " driver reset(s) (the screen goes black and comes back), the last at " + EventAnalyzer.When(resets.Max(e => e.Time), null, to));
-            if (nv.Count > 0) g.Details.Add(nv.Count + " error(s) from the graphics driver, the last on " + EventAnalyzer.When(nv.Max(e => e.Time), null, to));
+            if (nv.Count > 0) g.Details.Add(nv.Count + " error(s) from the graphics driver, the last at " + EventAnalyzer.When(nv.Max(e => e.Time), null, to));
             if (live.Count > 0) g.Details.Add(live.Count + " graphics hang report(s) Windows saved");
             foreach (var grp in xids.GroupBy(x => x).OrderByDescending(x => x.Count()))
                 g.Details.Add("Xid " + grp.Key + " x" + grp.Count() + ": " + XidMeaning(grp.Key));

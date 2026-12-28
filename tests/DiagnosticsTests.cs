@@ -71,6 +71,7 @@ namespace TweakBench.Tests
             Drivers(t);
             Deep(t, now);
             Graphics(t);
+            Cards(t);
             Sound(t);
         }
 
@@ -240,6 +241,15 @@ namespace TweakBench.Tests
             r.Checks.AddRange(v);
             DiagCauses.Apply(r, new DiagContext { GraphicsNames = { "NVIDIA X" } }, null, DateTime.Now);
             t.Check(Of(r, "gpu.load", "graphics-driver").Actions.Any(a => a.Target.Contains("nvidia.com")), "a failing card lists its causes");
+        }
+
+        static void Cards(T t)
+        {
+            Func<int, string, string, GpuAdapter> card = (i, n, m) => new GpuAdapter { Index = i, Name = n, Model = m };
+            var listed = new List<GpuAdapter> { card(0, "GPU A", "1"), card(1, "GPU B", "2"), card(3, "GPU A", "1") };
+            t.Equal("0,1", string.Join(",", GpuTest.Distinct(listed, new List<string> { "GPU A", "GPU B" }).Select(a => a.Index)), "a card listed twice is tested once");
+            t.Equal(3, GpuTest.Distinct(listed, new List<string> { "GPU A", "GPU B", "GPU A" }).Count, "two identical cards are both tested");
+            t.Equal(3, GpuTest.Distinct(listed, new List<string>()).Count, "an unreadable device list drops nothing");
         }
 
         static void Sound(T t)

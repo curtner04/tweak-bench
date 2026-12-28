@@ -66,7 +66,12 @@ namespace TweakBench.App
             foreach (var b in new[] { cpuBox, memBox, gpuBox }) b.SelectionChanged += (s, e) => { if (!filling) presetBox.SelectedIndex = presetBox.Items.Count - 1; };
             stopButton = Ui.IconButton("", "Stop", Stop, "Ghost", "Stop the running test");
             copyButton = Ui.IconButton("", "Copy report", Copy, "Ghost", "Copy the results as text, to paste into a message or a repair request");
-            root.Children.Add(ToolsUi.Toolbar(runButton, presetBox, cpuBox, memBox, gpuBox, stopButton, copyButton));
+            // What to do on the first line, how long on the second.
+            var lengths = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            foreach (var b in new[] { presetBox, cpuBox, memBox, gpuBox }) { b.Margin = new Thickness(0, 4, 12, 4); lengths.Children.Add(b); }
+            var toolbar = Ui.Card(Ui.Stack(0, Ui.Row(12, runButton, stopButton, copyButton), lengths));
+            toolbar.Margin = new Thickness(0, 0, 0, 14);
+            root.Children.Add(toolbar);
 
             var watchHead = Ui.Text("Watch while you play", "Text", true, 14);
             var watchText = Ui.Para("A failing graphics card often looks fine when idle. Start this, then play a demanding game or run a 3D benchmark: Tweak Bench reads the card's temperature, clocks, slowdowns and connection every second and notes driver resets. NVIDIA cards only.", "Muted", 12);

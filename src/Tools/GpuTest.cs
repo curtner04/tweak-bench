@@ -17,7 +17,8 @@ namespace TweakBench.Tools
         public int Index;
         public string Name = "";
         public long DedicatedMb;
-        public bool Software;
+        /// <summary>Vendor, device and board numbers: the same for a card listed twice, and for two identical cards.</summary>
+        public string Model = "";
     }
 
     /// <summary>What one card did in the graphics test. Written as JSON by the test process and judged by the app.</summary>
@@ -189,14 +190,28 @@ namespace TweakBench.Tools
                     {
                         AdapterDesc d;
                         if (Fn<GetAdapterDesc>(a, 10)(a, out d) != 0 || (d.Flags & 2) != 0) continue;
-                        // A card can be listed twice (once per driver view); the memory and name then match and so does its id.
-                        list.Add(new GpuAdapter { Index = i, Name = (d.Description ?? "").Trim(), DedicatedMb = (long)((ulong)d.DedicatedVideoMemory >> 20) });
+                        list.Add(new GpuAdapter { Index = i, Name = (d.Description ?? "").Trim(), DedicatedMb = (long)((ulong)d.DedicatedVideoMemory >> 20), Model = d.Vendor + "/" + d.Device + "/" + d.SubSys + "/" + d.Revision });
                     }
                     finally { Marshal.Release(a); }
                 }
             }
             finally { Marshal.Release(factory); }
             return list;
+        }
+
+        /// <summary>
+        /// DirectX can list one card twice (a Remote Desktop session does), and nothing in the listing tells that from two identical cards.
+        /// <paramref name="installed"/> are the card names Windows' device list has, one per real card: no more entries than that are kept.
+        /// </summary>
+        public static List<GpuAdapter> Distinct(List<GpuAdapter> listed, List<string> installed)
+        {
+            var keep = new List<GpuAdapter>();
+            foreach (var a in listed)
+            {
+                int real = installed.Count(n => string.Equals((n ?? "").Trim(), a.Name, StringComparison.OrdinalIgnoreCase));
+                if (real == 0 || keep.Count(k => k.Model == a.Model && k.Name == a.Name) < real) keep.Add(a);
+            }
+            return keep;
         }
 
         /// <summary>The same integer mixing as the shader, on the processor: the known-good answer.</summary>
@@ -608,7 +623,7 @@ void main(uint3 id : SV_DispatchThreadID)
                     dispatch(ctx, W / 16, H / 16, 1);
                     csTextures(ctx, 0, 1, new IntPtr[1]);
                 };
-                frames(1); compare(0); Submit(); WaitAll();
+                frames(1); Submit(); WaitAll();
                 // A slice is as many frames as fit in about 25 ms.
                 int batch = 1;
                 for (int i = 0; i < 4; i++)
@@ -619,12 +634,32 @@ void main(uint3 id : SV_DispatchThreadID)
                     batch = (int)Math.Max(1, Math.Min(400, batch * Math.Min(8, 25 / ms)));
                 }
 
+                // Drivers swap in a faster version of a shader after the first frames, which can round a few pixels differently, so the picture
+                // to compare with is taken after that. A swap that comes later is told from a fault below.
+                var warm = Stopwatch.StartNew();
+                while (warm.Elapsed.TotalSeconds < 1) { frames(batch); Submit(); }
+                Action reference = () => { frames(1); compare(0); Submit(); WaitAll(); };
+                Func<long> wrongNow = () => { ClearWrong(); frames(1); compare(1); Submit(); return ReadWrong(); };
+                reference();
+
                 var clock = Stopwatch.StartNew();
-                double told = 0;
+                double told = 0, looked = 0;
                 long slices = 0;
+                bool swapped = false;
                 var rates = new Rates();
+                Action look = () =>
+                {
+                    long bad = ReadWrong();
+                    if (bad == 0) return;
+                    // Still the same difference in two more frames: the driver draws it another way now. That may happen once; a fault comes and goes.
+                    long a = wrongNow(), b = a == 0 ? 0 : wrongNow();
+                    ClearWrong();
+                    if (!swapped && a > 0 && a == b) { swapped = true; reference(); if (wrongNow() == 0) { ClearWrong(); return; } ClearWrong(); }
+                    r.WrongPixels += bad;
+                };
                 while (clock.Elapsed.TotalSeconds < seconds)
                 {
+                    if (clock.Elapsed.TotalSeconds - looked >= 2) { look(); looked = clock.Elapsed.TotalSeconds; }
                     frames(batch);
                     compare(1);
                     Submit();
@@ -633,7 +668,7 @@ void main(uint3 id : SV_DispatchThreadID)
                     if (slices > InFlight) rates.Add(now, slices * batch);
                     if (now - told >= 1) { told = now; say(Left(what, now, seconds)); }
                 }
-                r.WrongPixels = ReadWrong();
+                look();
                 r.FrameSeconds = clock.Elapsed.TotalSeconds;
                 r.Frames = slices * batch;
                 r.FramesChecked = slices;
