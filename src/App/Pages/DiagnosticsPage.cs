@@ -26,7 +26,10 @@ namespace TweakBench.App
         CancellationTokenSource cts;
 
         Button runButton, watchButton, stopButton, copyButton, memDiagButton;
-        CheckBox cpuBox, memBox;
+        ComboBox presetBox, cpuBox, memBox, gpuBox;
+        Button soundButton;
+        bool filling;
+        AudioResult sound;
         ComboBox watchBox;
         ProgressBar bar;
         TextBlock progressText;
@@ -42,22 +45,28 @@ namespace TweakBench.App
 
         public override string Id { get { return "diagnostics"; } }
         public override string Title { get { return "Diagnostics"; } }
-        public override string Subtitle { get { return "Test this PC's graphics card, memory, processor, drives and battery, and explain what is wrong."; } }
+        public override string Subtitle { get { return "Test this PC's processor, memory, graphics card, drives, battery and sound, and Windows itself, and explain what is wrong."; } }
         public override string Glyph { get { return ""; } }
 
         protected override FrameworkElement Build()
         {
             var root = new StackPanel();
-            var intro = Ui.Para("Run diagnostic takes about a minute. It reads Windows' own health information and logs, then puts the processor and part of the memory under a short load and checks every answer. It changes nothing on the PC.", "Muted", 13);
+            var intro = Ui.Para("Run diagnostic reads Windows' own health information and logs, then puts the parts you choose under load and checks every answer. Quick takes about a minute. The longer ones make the PC hot, loud and slow while they run, and Stop ends them at any time. The tests change nothing on the PC.", "Muted", 13);
             intro.Margin = new Thickness(0, 0, 0, 10);
             root.Children.Add(intro);
 
             runButton = Ui.IconButton("", "Run diagnostic", () => Start(false, DiagPart.All), "Primary", "Run every check");
-            cpuBox = new CheckBox { Content = "Processor load test (30 s)", IsChecked = true };
-            memBox = new CheckBox { Content = "Memory test (up to 2 GB)", IsChecked = true };
+            presetBox = Choice("How thorough", 0, DiagPreset.All.Select(x => new Option(x.Name, x)).Concat(new[] { new Option("Custom", null) }).ToArray());
+            cpuBox = Choice("How long the processor test runs: every core together, then each core alone", 1, new Option("Processor: skip", new[] { 0, 0 }), new Option("Processor: 30 seconds", new[] { 30, 0 }), new Option("Processor: 8 minutes", new[] { 300, 160 }),
+                new Option("Processor: 45 minutes", new[] { 1800, 960 }), new Option("Processor: 3 hours", new[] { 7200, 3600 }));
+            memBox = Choice("How much memory is tested. Windows and open programs keep the rest.", 1, new Option("Memory: skip", new[] { 0, 0 }), new Option("Memory: up to 2 GB", new[] { 2048, 0 }), new Option("Memory: most of it, one round", new[] { 0, 1 }),
+                new Option("Memory: most of it, 5 minutes", new[] { 0, 300 }), new Option("Memory: most of it, 45 minutes", new[] { 0, 2700 }));
+            gpuBox = Choice("How long each graphics card is tested: calculations, video memory and a 3D scene, with a benchmark", 0, new Option("Graphics: skip", new[] { 0 }), new Option("Graphics: 1 minute", new[] { 60 }), new Option("Graphics: 3 minutes", new[] { 180 }), new Option("Graphics: 20 minutes", new[] { 1200 }));
+            presetBox.SelectionChanged += (s, e) => FillPreset();
+            foreach (var b in new[] { cpuBox, memBox, gpuBox }) b.SelectionChanged += (s, e) => { if (!filling) presetBox.SelectedIndex = presetBox.Items.Count - 1; };
             stopButton = Ui.IconButton("", "Stop", Stop, "Ghost", "Stop the running test");
             copyButton = Ui.IconButton("", "Copy report", Copy, "Ghost", "Copy the results as text, to paste into a message or a repair request");
-            root.Children.Add(ToolsUi.Toolbar(runButton, cpuBox, memBox, stopButton, copyButton));
+            root.Children.Add(ToolsUi.Toolbar(runButton, presetBox, cpuBox, memBox, gpuBox, stopButton, copyButton));
 
             var watchHead = Ui.Text("Watch while you play", "Text", true, 14);
             var watchText = Ui.Para("A failing graphics card often looks fine when idle. Start this, then play a demanding game or run a 3D benchmark: Tweak Bench reads the card's temperature, clocks, slowdowns and connection every second and notes driver resets. NVIDIA cards only.", "Muted", 12);
@@ -70,6 +79,12 @@ namespace TweakBench.App
             watchCard.Margin = new Thickness(0, 0, 0, 14);
             root.Children.Add(watchCard);
 
+            var soundText = Ui.Para("Plays a quiet tone on each speaker in turn, listens with the microphone, then asks you to say something. Close music and calls first. The recording stays in memory only until you close Tweak Bench and is never saved.", "Muted", 12);
+            soundButton = Ui.IconButton("\uE767", "Test sound", StartSound, "Ghost", "Takes about 10 seconds with two speakers");
+            var soundCard = Ui.Card(Ui.Stack(6, Ui.Text("Speakers and microphone", "Text", true, 14), soundText, Ui.Row(12, soundButton)));
+            soundCard.Margin = new Thickness(0, 0, 0, 14);
+            root.Children.Add(soundCard);
+
             bar = new ProgressBar { Height = 4, Minimum = 0, Maximum = 100, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6) };
             progressText = Ui.Text("", "Muted", false, 12);
             progressText.Margin = new Thickness(0, 0, 0, 10);
@@ -81,8 +96,61 @@ namespace TweakBench.App
             return root;
         }
 
+        sealed class Option
+        {
+            public readonly string Text; public readonly object Value;
+            public Option(string text, object value) { Text = text; Value = value; }
+            public override string ToString() { return Text; }
+        }
+
+        static ComboBox Choice(string tip, int selected, params Option[] options)
+        {
+            var b = new ComboBox { MinWidth = 170, ToolTip = tip };
+            foreach (var o in options) b.Items.Add(o);
+            b.SelectedIndex = selected;
+            System.Windows.Automation.AutomationProperties.SetName(b, tip);
+            return b;
+        }
+
+        static int[] Value(ComboBox b) { return (int[])((Option)b.SelectedItem).Value; }
+
+        static void Pick(ComboBox b, params int[] value)
+        {
+            for (int i = 0; i < b.Items.Count; i++) if (((int[])((Option)b.Items[i]).Value).SequenceEqual(value)) { b.SelectedIndex = i; return; }
+        }
+
+        void FillPreset()
+        {
+            var o = presetBox.SelectedItem as Option;
+            if (o == null) return;
+            var p = (DiagPreset)o.Value;
+            if (p == null) return;
+            filling = true;
+            Pick(cpuBox, p.Cpu, p.Cores); Pick(memBox, p.MemoryMb, p.Memory); Pick(gpuBox, p.Gpu);
+            filling = false;
+        }
+
+        /// <summary>The chosen lengths. Testing one part again always runs it: a skipped part gets its shortest test.</summary>
+        DiagOptions Options(DiagPart parts, bool again)
+        {
+            var cpu = Value(cpuBox); var mem = Value(memBox); int gpu = Value(gpuBox)[0];
+            var o = new DiagOptions { Parts = parts, CpuSeconds = cpu[0], CoreSeconds = cpu[1], MemoryMb = mem[0], MemorySeconds = mem[1], GpuSeconds = gpu, Exe = NotificationPanel.AppExePath };
+            if (again)
+            {
+                if (o.CpuSeconds == 0) o.CpuSeconds = 30;
+                if (o.MemoryMb + o.MemorySeconds == 0) o.MemoryMb = 2048;
+                if (o.GpuSeconds == 0) o.GpuSeconds = 60;
+            }
+            // Checking Windows' own files takes a while longer, so Quick leaves it out.
+            if (again || cpu[0] > 30 || mem[1] > 0 || gpu > 60) o.System = Ctx.System;
+            if (notes == null) notes = DiagNotes.Load();
+            o.LastScore = notes.Score;
+            return o;
+        }
+
         void UpdateButtons()
         {
+            soundButton.IsEnabled = presetBox.IsEnabled = gpuBox.IsEnabled = !running;
             runButton.IsEnabled = watchButton.IsEnabled = !running && !Ctx.IsDemo;
             cpuBox.IsEnabled = memBox.IsEnabled = watchBox.IsEnabled = !running;
             stopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
@@ -98,8 +166,7 @@ namespace TweakBench.App
             running = true;
             cts = new CancellationTokenSource();
             var ct = cts.Token;
-            // Testing one part again always runs it, whatever the boxes at the top say.
-            var opts = new DiagOptions { Parts = parts, CpuSeconds = again || cpuBox.IsChecked == true ? 30 : 0, MemoryMb = again || memBox.IsChecked == true ? 2048 : 0 };
+            var opts = Options(parts, again);
             int seconds = WatchMinutes[Math.Max(0, watchBox.SelectedIndex)] * 60;
             bar.IsIndeterminate = false;
             bar.Value = 0;
@@ -130,6 +197,7 @@ namespace TweakBench.App
                     report.Merge(result, parts);
                 }
                 UpdateButtons();
+                if (!watch && result.Scores.Count > 0) { notes.SetScores(result.Scores); SaveNotes(); }
                 Judge(true);
                 Render();
                 if (again && !result.Cancelled)
@@ -171,6 +239,120 @@ namespace TweakBench.App
         {
             FrameworkElement card;
             if (cards.TryGetValue(c, out card)) Ctx.Dispatcher.BeginInvoke(new Action(() => card.BringIntoView()), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        // ------------------------------------------------------------------ sound
+
+        void StartSound()
+        {
+            if (running || Ctx.IsDemo) return;
+            running = true;
+            cts = new CancellationTokenSource();
+            var ct = cts.Token;
+            bar.IsIndeterminate = false;
+            bar.Value = 0;
+            progressText.Text = "Starting…";
+            UpdateButtons();
+            Render();
+            bar.BringIntoView();
+            var started = DateTime.Now;
+            AudioResult result = null;
+            DiagContext context = report != null ? report.Context : null;
+            Ctx.RunInBackground("Testing the sound", () =>
+            {
+                if (context == null) context = Diagnostics.ReadContext();
+                result = AudioTest.Run((s, p) => Ctx.OnUi(() => { if (running) { progressText.Text = s; bar.Value = p; } }), ct);
+            }, () =>
+            {
+                running = false;
+                progressText.Text = result.Stopped ? "The sound test was stopped." : "Sound tested at " + started.ToString("t") + ".";
+                if (!result.Stopped)
+                {
+                    sound = result;
+                    if (report == null || !report.IsPc) { report = new DiagReport { Started = started, IsPc = true, Context = context }; watchMode = false; }
+                    ShowSound();
+                }
+                UpdateButtons();
+                Render();
+                var first = report == null ? null : report.Checks.FirstOrDefault(c => c.Part == DiagPart.Sound);
+                if (first != null && !result.Stopped) Jump(first);
+            }, ex =>
+            {
+                running = false;
+                progressText.Text = "";
+                UpdateButtons();
+                Render();
+                Ctx.SetStatus("The sound test failed: " + ex.Message, true);
+            });
+        }
+
+        /// <summary>Puts the sound results into the report, judged with the answers so far.</summary>
+        void ShowSound()
+        {
+            report.Checks.RemoveAll(c => c.Part == DiagPart.Sound);
+            foreach (var c in AudioTest.Verdict(sound)) { c.Part = DiagPart.Sound; report.Checks.Add(c); }
+            Judge(false);
+        }
+
+        void Answer(string check)
+        {
+            ShowSound();
+            Render();
+            var c = report.Checks.FirstOrDefault(x => x.Id == check);
+            if (c != null) Jump(c);
+        }
+
+        void PlaySound(string what, Action<CancellationToken> play)
+        {
+            if (running || Ctx.IsDemo) return;
+            running = true;
+            cts = new CancellationTokenSource();
+            var ct = cts.Token;
+            UpdateButtons();
+            Action done = () => { running = false; UpdateButtons(); };
+            Ctx.RunInBackground(what, () => play(ct), done, ex => { done(); Ctx.SetStatus("Could not play it: " + ex.Message, true); });
+        }
+
+        /// <summary>"What did you hear?" for each speaker, or for the recording.</summary>
+        FrameworkElement SoundQuestions(DiagCheck c)
+        {
+            if (sound == null) return null;
+            var stack = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+            if (c.Id == "sound.output" && sound.Channels.Count > 0)
+            {
+                stack.Children.Add(Ui.Text("What did you hear?", "Text", true, 12));
+                for (int i = 0; i < sound.Channels.Count; i++)
+                {
+                    int index = i;
+                    var ch = sound.Channels[i];
+                    stack.Children.Add(Question(ch.Name, ch.Heard, true, () => PlaySound("Playing a tone", ct => AudioTest.PlayChannel(index, ch.Frequency, ct)), h => { ch.Heard = h; Answer(c.Id); }));
+                }
+            }
+            else if (c.Id == "sound.microphone" && sound.Recording != null && !sound.MicSilent)
+            {
+                stack.Children.Add(Ui.Text("Does your recording sound clean?", "Text", true, 12));
+                stack.Children.Add(Question("Recording", sound.Playback, false, () => PlaySound("Playing your recording", ct => AudioTest.PlayRecording(sound.Recording, sound.RecordingRate, ct)), h => { sound.Playback = h; Answer(c.Id); }));
+            }
+            else return null;
+            return stack;
+        }
+
+        FrameworkElement Question(string name, Heard now, bool silence, Action play, Action<Heard> answer)
+        {
+            var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var label = Ui.Text(name, "Text", false, 12);
+            label.Width = 90;
+            label.Margin = new Thickness(0, 0, 8, 6);
+            row.Children.Add(label);
+            AddButton(row, "Play", play, "Plays it again");
+            foreach (var o in new[] { Tuple.Create("Clear", Heard.Clear), Tuple.Create("Distorted", Heard.Distorted), Tuple.Create("Nothing", Heard.Nothing) })
+            {
+                if (o.Item2 == Heard.Nothing && !silence) continue;
+                var h = o.Item2;
+                AddButton(row, (now == h ? "✓ " : "") + o.Item1, () => answer(h), null);
+                if (now == h) ((Button)row.Children[row.Children.Count - 1]).FontWeight = FontWeights.SemiBold;
+            }
+            return row;
         }
 
         void Stop() { if (cts != null) cts.Cancel(); progressText.Text = "Stopping…"; }
@@ -254,6 +436,8 @@ namespace TweakBench.App
         {
             if (!report.IsPc) return null;
             var stack = new StackPanel();
+            var questions = SoundQuestions(c);
+            if (questions != null) stack.Children.Add(questions);
             if (c.Causes.Count > 0)
             {
                 var head = Ui.Text("What it could be", "Text", true, 12);
@@ -271,7 +455,7 @@ namespace TweakBench.App
             var buttons = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
             // Logs only change when something happens again, so those get "I know what this was" instead of a repeat.
             bool found = c.Status == CheckStatus.Problem || c.Status == CheckStatus.Warning || c.Status == CheckStatus.Skipped || c.Id == "devices" && c.Status == CheckStatus.Info;
-            if (found && !c.FromLogs && c.Part != DiagPart.None) AddButton(buttons, "Run this test again", () => Start(false, c.Part), "Repeats only this part and compares it with the result above");
+            if (found && !c.FromLogs && c.Part != DiagPart.None) AddButton(buttons, "Run this test again", () => { if (c.Part == DiagPart.Sound) StartSound(); else Start(false, c.Part); }, "Repeats only this part and compares it with the result above");
             if (c.Id == "cpu.slowed" && found) AddButton(buttons, "Test the processor now", () => Start(false, DiagPart.Processor), "Runs the load test and checks whether it is held back today");
             if (c.FromLogs && c.LastSeen.HasValue && (c.Matters || c.Explained))
                 AddButton(buttons, c.Explained ? "Count it again" : "I know what this was", () => { notes.SetExplained(c.Id, c.Explained ? (DateTime?)null : c.LastSeen); SaveNotes(); Judge(false); Render(); Jump(c); },
@@ -355,7 +539,7 @@ namespace TweakBench.App
                 if (t == "memdiag") { OpenMemoryDiagnostic(); return; }
                 if (t == "drivers") { FindDrivers(c); return; }
                 if (t == "powermode") { SwitchPowerMode(c); return; }
-                string open = t == "devmgmt" ? "devmgmt.msc" : t.StartsWith("open:", StringComparison.Ordinal) ? t.Substring(5) : t.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? t : null;
+                string open = t == "devmgmt" ? "devmgmt.msc" : t == "services" ? "services.msc" : t == "mmsys" ? "mmsys.cpl" : t.StartsWith("ms-settings:", StringComparison.Ordinal) ? t : t.StartsWith("open:", StringComparison.Ordinal) ? t.Substring(5) : t.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? t : null;
                 if (open != null) Process.Start(new ProcessStartInfo(open) { UseShellExecute = true })?.Dispose();
             }
             catch (Exception ex) { Ctx.SetStatus("Could not open it: " + ex.Message, true); }

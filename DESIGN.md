@@ -377,6 +377,10 @@ Read-only towards Windows; the monitor writes only its own files under `logs\net
   what was measured. Causes that only the person can check stay open.
 - `DiagNotes` (`diagnostics.json`) keeps ticks and explained events for 60 days, tied to the machine name because Export configuration carries the file.
 - `DriverFinder` uses the Windows Update agent (COM, through PowerShell). Only a parsed GUID may reach the elevated install script.
+- **Load tests**: `DeepTests.cs` (each core alone through thread affinity, memory patterns, what Windows logged meanwhile, Windows' files), `GpuTest.cs`
+  (DirectX 11 compute and pixel shaders through COM function tables, in a child process `--gpu-test INDEX SECONDS` that writes `P` progress lines and one
+  `R` JSON line). Every GPU slice stays near 25 to 40 ms: Windows resets a card after 2 s. Memory tests always leave `ReserveMb` free.
+- **Sound**: `AudioTest.cs` (WASAPI). `Verdict` and `ToneLevel` are pure. Never save a recording or change the volume.
 - `PowerMode` uses `PowerSetUserConfiguredACPowerMode` (Windows 11) and falls back to the overlay functions.
 
 ## What's using my PC (src\Tools\Resource*.cs, src\App\Pages\Resources*.cs)

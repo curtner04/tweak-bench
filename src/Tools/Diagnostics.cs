@@ -82,8 +82,19 @@ namespace TweakBench.Tools
     {
         /// <summary>Seconds of full load on every processor core (0 = skip).</summary>
         public int CpuSeconds = 30;
+        /// <summary>Seconds for testing each core alone afterwards, shared between them (0 = skip).</summary>
+        public int CoreSeconds;
         /// <summary>Megabytes of memory to write and read back (0 = skip). Capped at a quarter of the free memory.</summary>
         public int MemoryMb = 2048;
+        /// <summary>Test most of the free memory instead, for at least this long (0 = the quick test above, 1 = one full round).</summary>
+        public int MemorySeconds;
+        /// <summary>Seconds of stress test on each graphics card (0 = skip), and the program that runs it.</summary>
+        public int GpuSeconds;
+        public string Exe;
+        /// <summary>For the check of Windows' own files (null = skip).</summary>
+        public TweakBench.Core.ISystem System;
+        /// <summary>Each card's last benchmark, by name.</summary>
+        public Func<string, GpuScore> LastScore = name => null;
         /// <summary>How far back the logs are read for driver errors and crashes.</summary>
         public int LogDays = 30;
         /// <summary>Which parts to run (testing one finding again runs only its part).</summary>
@@ -103,6 +114,8 @@ namespace TweakBench.Tools
         public bool IsPc;
         /// <summary>The state causes are judged with; kept so testing one part again can judge the whole report.</summary>
         public DiagContext Context;
+        /// <summary>This run's graphics benchmarks, to compare the next run with.</summary>
+        public List<GpuScore> Scores = new List<GpuScore>();
 
         public int Count(CheckStatus s) { return Checks.Count(c => c.Status == s && !c.Explained); }
 
@@ -213,7 +226,7 @@ namespace TweakBench.Tools
     public static class Diagnostics
     {
         public const string Graphics = "Graphics card", Memory = "Memory", Processor = "Processor", Storage = "Drives", Battery = "Battery",
-            Devices = "Devices", Stability = "Stability", Overview = "This PC";
+            Devices = "Devices", Stability = "Stability", Overview = "This PC", Software = "Windows and programs", Sound = "Sound";
 
         public static string StatusWord(CheckStatus s)
         {
@@ -255,6 +268,7 @@ namespace TweakBench.Tools
             var watch = Stopwatch.StartNew();
             progress = progress ?? ((s, p) => { });
             r.Context = ReadContext();
+            StayAwake(true);
             var steps = new List<Tuple<DiagPart, string, Action>>
             {
                 Step(DiagPart.Overview, "Looking at this PC", () => r.Checks.Add(OverviewCheck(r.Context))),
@@ -263,8 +277,24 @@ namespace TweakBench.Tools
                 Step(DiagPart.Devices, "Checking devices and drivers", () => r.Checks.Add(DeviceCheck())),
                 Step(DiagPart.Storage, "Checking drives", () => r.Checks.AddRange(StorageChecks())),
                 Step(DiagPart.Battery, "Checking the battery", () => { var b = BatteryCheck(); if (b != null) r.Checks.Add(b); }),
-                Step(DiagPart.Memory, "Testing memory", () => r.Checks.Add(MemoryTest(o.MemoryMb, ct))),
-                Step(DiagPart.Processor, "Putting the processor under load", () => r.Checks.Add(CpuTest(o.CpuSeconds, ct, p => progress("Putting the processor under load (" + p + " s)", -1)))),
+                Step(DiagPart.Software, "Checking Windows' own files", () => { if (o.System != null) r.Checks.Add(DeepTests.WindowsFiles(o.System)); }),
+                Step(DiagPart.Memory, "Testing memory", () => r.Checks.Add(o.MemorySeconds > 0 ? DeepMemoryTest(o.MemorySeconds, ct, s => progress(s, -1)) : MemoryTest(o.MemoryMb, ct))),
+                Step(DiagPart.Processor, "Putting the processor under load", () =>
+                {
+                    r.Checks.Add(CpuTest(o.CpuSeconds, ct, p => progress("Putting the processor under load (" + p + " of " + o.CpuSeconds + " s)", -1)));
+                    if (o.CoreSeconds > 0 && !ct.IsCancellationRequested)
+                    {
+                        var cores = DeepTests.CoreByCore(o.CoreSeconds, ct, (i, n) => progress("Testing each core alone (thread " + (i + 1) + " of " + n + ")", -1));
+                        if (!ct.IsCancellationRequested) r.Checks.Add(DeepTests.CoreVerdict(cores));
+                    }
+                }),
+                Step(DiagPart.GraphicsLoad, "Testing the graphics card", () => { if (o.GpuSeconds > 0) GpuLoad(r, o, ct, s => progress(s, -1)); }),
+                Step(DiagPart.Memory | DiagPart.Processor | DiagPart.GraphicsLoad, "Reading what Windows logged during the tests", () =>
+                {
+                    if (o.CpuSeconds + o.MemoryMb + o.MemorySeconds + o.GpuSeconds == 0) return;
+                    var c = DeepTests.Noticed(EventLogSource.Read(r.Started, false, 2000, false, ct).Events, r.Started);
+                    if (c != null) r.Checks.Add(c);
+                }),
             }.Where(x => (x.Item1 & o.Parts) != 0).ToList();
             for (int i = 0; i < steps.Count; i++)
             {
@@ -276,6 +306,7 @@ namespace TweakBench.Tools
                 foreach (var c in r.Checks.Skip(before)) c.Part = steps[i].Item1;
             }
             if (ct.IsCancellationRequested) r.Cancelled = true;
+            StayAwake(false);
             progress("Done", 100);
             r.Took = watch.Elapsed;
             // Problems first within each area keeps the report readable; the areas keep their order.
@@ -287,7 +318,56 @@ namespace TweakBench.Tools
 
         static Tuple<DiagPart, string, Action> Step(DiagPart part, string s, Action a) { return Tuple.Create(part, s, a); }
 
-        static DiagContext ReadContext()
+        static DiagCheck DeepMemoryTest(int seconds, CancellationToken ct, Action<string> say)
+        {
+            var c = new DiagCheck(Memory, "Memory test") { Id = "mem.test" };
+            long free, total;
+            DeepTests.Memory(out free, out total);
+            var r = DeepTests.MemoryTest(Math.Max(0, free - DeepTests.ReserveMb(total)), seconds, ct, say);
+            // Wrong values found before Stop are still a result.
+            if (ct.IsCancellationRequested && r.Errors == 0) return c.Set(CheckStatus.Skipped, "Stopped.");
+            return DeepTests.MemoryVerdict(c, r, total);
+        }
+
+        static void GpuLoad(DiagReport r, DiagOptions o, CancellationToken ct, Action<string> say)
+        {
+            var cards = GpuTest.Adapters();
+            if (cards.Count == 0) { r.Checks.Add(new DiagCheck(Graphics, "Stress test") { Id = "gpu.load" }.Set(CheckStatus.Skipped, "DirectX lists no graphics card.")); return; }
+            string smi = NvidiaSmi();
+            foreach (var card in cards)
+            {
+                if (ct.IsCancellationRequested) return;
+                var samples = new List<GpuSample>();
+                GpuTestResult result;
+                using (var done = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    var watch = smi == null || card.Name.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) < 0 ? null : Task.Run(() =>
+                    {
+                        while (!done.IsCancellationRequested)
+                        {
+                            string error;
+                            var got = ParseSmi(RunSmi(smi, out error, 10000)).Where(g => g.Name == card.Name);
+                            lock (samples) samples.AddRange(got);
+                            done.Token.WaitHandle.WaitOne(1000);
+                        }
+                    });
+                    try { result = GpuTest.RunChild(o.Exe, card, o.GpuSeconds, ct, s => say(card.Name + ": " + char.ToLowerInvariant(s[0]) + s.Substring(1))); }
+                    finally { done.Cancel(); if (watch != null) watch.Wait(12000); }
+                }
+                if (result == null) return;    // stopped
+                lock (samples) r.Checks.AddRange(GpuTest.Verdict(result, samples.ToList(), o.LastScore(card.Name)));
+                if (result.Fps > 0 && result.Lost.Length == 0)
+                    r.Scores.Add(new GpuScore { Card = card.Name, At = DateTime.Now.ToString("o", CultureInfo.InvariantCulture), Fps = result.Fps, Math = result.MathRate, Memory = result.MemoryGbPerSecond });
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+
+        /// <summary>Keeps the PC from going to sleep in the middle of a long test (the screen may still turn off).</summary>
+        static void StayAwake(bool on) { try { SetThreadExecutionState(on ? 0x80000001 : 0x80000000); } catch (Exception) { } }
+
+        /// <summary>What the causes are judged with, read from this PC.</summary>
+        public static DiagContext ReadContext()
         {
             var x = new DiagContext { Power = PowerState.Read(), Facts = PcFacts.Read() };
             var cs = Wmi("SELECT Manufacturer, Model FROM Win32_ComputerSystem").FirstOrDefault();
@@ -628,6 +708,11 @@ namespace TweakBench.Tools
                 if (m.Item1 != "power-loss" && m.Item1 != "freeze" && m.Item1 != "thermal") foreach (string s in list.SelectMany(i => i.Steps).Distinct().Take(3)) c.Advice.Add(s);
                 checks.Add(c);
             }
+            checks.Add(DeepTests.AppCrashes(events, days));
+            // The Windows Memory Diagnostic the person ran after a restart: a pass is worth showing too.
+            var passed = events.Where(e => e.Is(EventKnowledge.MemoryDiagnostics, 1201, 1202)).OrderByDescending(e => e.Time).FirstOrDefault();
+            if (passed != null && !checks.Any(k => k.Id == "log.memory-test"))
+                checks.Add(new DiagCheck(Memory, "Windows Memory Diagnostic") { Id = "log.memory-test", FromLogs = true, LastSeen = passed.Time }.Set(CheckStatus.Good, "It found no errors on " + EventAnalyzer.When(passed.Time, null, to) + "."));
             // The processor was slowed by its firmware (heat or power), Kernel-Processor-Power 37.
             var slowed = events.Where(e => e.Is("Microsoft-Windows-Kernel-Processor-Power", 37)).ToList();
             if (slowed.Count > 0)
@@ -816,7 +901,7 @@ namespace TweakBench.Tools
             else
             {
                 c.Set(CheckStatus.Good, "No errors in the memory tested.");
-                c.Advice.Add("This quick test only covers part of the memory. For a full test, run Windows Memory Diagnostic (it restarts the PC).");
+                c.Advice.Add("This quick test only covers part of the memory. Choose \"Most free memory\" at the top for a longer one.");
             }
             return c;
         }
@@ -824,7 +909,6 @@ namespace TweakBench.Tools
         // ------------------------------------------------------------------ processor
 
         static readonly byte[] CpuBlock = Enumerable.Range(0, 1 << 16).Select(i => (byte)(i * 31 + (i >> 8))).ToArray();
-        static string cpuExpected;
 
         /// <summary>The reference result of one unit of processor work (SHA-256 chained 64 times over a fixed block).</summary>
         public static string CpuWork()
@@ -845,7 +929,6 @@ namespace TweakBench.Tools
         /// <summary>Loads every logical processor for <paramref name="seconds"/>, checking every result against the reference.</summary>
         public static CpuResult CpuStress(int seconds, CancellationToken ct, Action<int> tick = null)
         {
-            if (cpuExpected == null) cpuExpected = CpuWork();
             var r = new CpuResult { Threads = Environment.ProcessorCount };
             PerformanceCounter perf = null;
             try { perf = new PerformanceCounter("Processor Information", "% Processor Performance", "_Total"); perf.NextValue(); } catch (Exception) { perf = null; }
@@ -853,9 +936,10 @@ namespace TweakBench.Tools
             long units = 0, errors = 0;
             var threads = Enumerable.Range(0, r.Threads).Select(i => new Thread(() =>
             {
+                var right = DeepTests.Worker(i);
                 while (DateTime.UtcNow < stop && !ct.IsCancellationRequested)
                 {
-                    if (CpuWork() != cpuExpected) Interlocked.Increment(ref errors);
+                    if (!right()) Interlocked.Increment(ref errors);
                     Interlocked.Increment(ref units);
                 }
             }) { IsBackground = true, Priority = ThreadPriority.BelowNormal }).ToList();
@@ -948,6 +1032,14 @@ namespace TweakBench.Tools
             r.Checks.Add(dev);
             r.Context = new DiagContext { Power = power, Maker = "Razer", GraphicsNames = { "NVIDIA GeForce RTX 3080 Ti Laptop GPU" } };
             r.Checks.Add(BatteryVerdict(80000, 52000, 410));
+            r.Checks.AddRange(GpuTest.Verdict(new GpuTestResult { Name = "NVIDIA GeForce RTX 3080 Ti Laptop GPU", MathChecked = 9400000000, MathRate = 6100, MathFirst = 6150, MathLast = 6080, MemoryMb = 13312, MemoryRounds = 48, MemoryErrors = 214, MemoryGbPerSecond = 390, Frames = 21400, FramesChecked = 860, Fps = 396, FpsFirst = 401, FpsLast = 392 },
+                new List<GpuSample> { new GpuSample { Name = "GPU", TempC = 78, PowerW = 148, Util = 99 } }, new GpuScore { At = now.AddDays(-20).ToString("o", CultureInfo.InvariantCulture), Fps = 402, Math = 6120, Memory = 392 }));
+            var heard = new AudioResult { Output = "Speakers", Input = "Microphone array", Outputs = { "Speakers", "Headphones" }, Inputs = { "Microphone array" }, OutputFormat = "2 channels, 48 kHz", InputFormat = "2 channels, 48 kHz", Volume = 0.4, MicVolume = 0.8, Voice = 0.06, Floor = 0.001 };
+            heard.Channels.Add(new AudioChannel { Name = "Left", Frequency = 440, Sent = 0.1, Picked = 0.02, Quiet = 0.0001, Heard = Heard.Clear });
+            heard.Channels.Add(new AudioChannel { Name = "Right", Frequency = 570, Sent = 0.1, Picked = 0.0001, Quiet = 0.0001, Heard = Heard.Nothing });
+            r.Checks.AddRange(AudioTest.Verdict(heard));
+            var areas = r.Checks.Select(c => c.Area).Distinct().ToList();
+            r.Checks = r.Checks.OrderBy(c => areas.IndexOf(c.Area)).ThenBy(c => c.Status).ToList();
             r.IsPc = true;
             DiagCauses.Apply(r, r.Context, null, now);
             return r;

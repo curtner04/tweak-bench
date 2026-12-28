@@ -7,7 +7,7 @@ namespace TweakBench.Tools
 {
     /// <summary>The parts of the diagnostic, so one finding can be tested again without running everything.</summary>
     [Flags]
-    public enum DiagPart { None = 0, Overview = 1, Graphics = 2, Logs = 4, Devices = 8, Storage = 16, Battery = 32, Memory = 64, Processor = 128, All = 255 }
+    public enum DiagPart { None = 0, Overview = 1, Graphics = 2, Logs = 4, Devices = 8, Storage = 16, Battery = 32, Memory = 64, Processor = 128, GraphicsLoad = 256, Software = 512, Sound = 1024, All = 1023 }
 
     /// <summary>A button beside a finding or a cause.</summary>
     public sealed class DiagAction
@@ -85,6 +85,7 @@ namespace TweakBench.Tools
             switch (c.Id)
             {
                 case "cpu.load": if (c.Kind == "slow") Slow(c, r, x, false); else Unstable(c, x); break;
+                case "cpu.cores": Unstable(c, x); break;
                 case "cpu.slowed": Slow(c, r, x, true); break;
                 case "log.power-loss":
                 case "log.freeze":
@@ -94,7 +95,15 @@ namespace TweakBench.Tools
                 case "gpu.driver-errors": GraphicsErrors(c, r, x); break;
                 case "gpu.sensors": if (c.Kind == "idle-warm" || c.Kind == "hot") GraphicsHot(c, x); break;
                 case "gpu.adapter": GraphicsDriver(c, x, "The graphics driver is damaged"); break;
+                case "gpu.load": GraphicsLoad(c, x); break;
+                case "gpu.benchmark": GraphicsSlower(c, x); break;
+                case "tests.noticed": if (c.Kind == "graphics") GraphicsErrors(c, r, x); else if (c.Kind == "hardware") Unstable(c, x); break;
+                case "windows.files": c.Actions.Add(new DiagAction("Open Repair & tools", "page:repair", "Repair Windows' files with DISM and System File Checker")); break;
+                case "log.apps": c.Actions.Add(new DiagAction("Open Event viewer", "page:events", "See each crash and what it means")); break;
                 case "mem.test": MemoryErrors(c, x); break;
+                case "sound.windows":
+                case "sound.output":
+                case "sound.microphone": Sound(c, x); break;
                 case "devices": Devices(c, x); break;
             }
         }
@@ -195,6 +204,32 @@ namespace TweakBench.Tools
             if (c.Kind == "hardware") card.Found("The driver logged error codes that usually come from the hardware.", true);
         }
 
+        static void GraphicsLoad(DiagCheck c, DiagContext x)
+        {
+            if (c.Kind == "hot" || c.Kind == "slow")
+            {
+                Cause(c, "dust", "Dust or blocked vents", "Clean the fans and vents. Raise the back of a laptop so air can get in, then test again.");
+                Cause(c, "power", x.Power.HasBattery ? "The charger or power mode" : "The power supply or its cables", x.Power.HasBattery ? "Use the original charger and the highest performance mode." : "Check that the card's power plugs are pushed all the way in.");
+                Cause(c, "paste", "Old thermal paste or pads", "Common after three or four years.");
+                if (c.Kind == "slow") Cause(c, "background", "Another program was using the card", "Close games and AI tools, then test again.").With("What's using my PC", "page:resources");
+                return;
+            }
+            Cause(c, "overclock", "A graphics overclock or undervolt" + (c.Kind == "memory" ? ", above all of its memory" : ""), "Set it back to standard in MSI Afterburner, the NVIDIA app or the laptop maker's app, then test again.");
+            GraphicsDriver(c, x, "The graphics driver");
+            Cause(c, "heat", "The card is too hot", "Look at the temperature above. Clean the fans and vents.");
+            Cause(c, "power", x.Power.HasBattery ? "The charger" : "The power supply or its cables", x.Power.HasBattery ? "Use the original charger, plugged into the wall." : "Check that the card's power plugs are pushed all the way in.");
+            Cause(c, "card", "The card is failing", "The likely answer once everything above is ruled out. Use Copy report for a warranty claim.");
+        }
+
+        static void GraphicsSlower(DiagCheck c, DiagContext x)
+        {
+            Cause(c, "background", "Another program was using the card", "Close games and AI tools, then test again.").With("What's using my PC", "page:resources");
+            Cause(c, "limit", "A power limit is set", "A lower limit makes the card slower on purpose.").With("GPU power limit", "page:gpu-power");
+            if (x.Power.HasBattery) Cause(c, "charger", "It was on battery, or the charger is too weak", "Plug in the original charger and test again.");
+            Cause(c, "heat", "The card is hotter than last time", "Clean the fans and vents.");
+            Cause(c, "driver", "A new driver", "If it started after an update, try the version before it.");
+        }
+
         static void GraphicsHot(DiagCheck c, DiagContext x)
         {
             Cause(c, "background", "A program is using the card", "See which apps are using it now.").With("What's using my PC", "page:resources");
@@ -210,6 +245,23 @@ namespace TweakBench.Tools
             Cause(c, "profile", "A memory speed profile (XMP or EXPO) that is not stable", "Turn it off in the BIOS and test again.").Found(x.Facts.MemoryAboveStandard ? "The memory runs faster than its standard speed, so a profile is on." : "", x.Facts.MemoryAboveStandard);
             Cause(c, "seating", "A module that is not seated well", "Shut down, unplug, take the modules out and press them back in.");
             Cause(c, "module", "A faulty module", "Test one module at a time.").With("Windows Memory Diagnostic", "memdiag", "Tests all of the memory. Windows asks before it restarts the PC.");
+        }
+
+        static void Sound(DiagCheck c, DiagContext x)
+        {
+            const string settings = "ms-settings:sound";
+            if (c.Id == "sound.windows" && c.Kind == "service") c.Actions.Add(new DiagAction("Open Services", "services", "Start Windows Audio there"));
+            if (c.Id == "sound.microphone" && c.Kind == "blocked") { c.Actions.Add(new DiagAction("Microphone privacy settings", "ms-settings:privacy-microphone", "Turn on \"Let desktop apps access your microphone\"")); return; }
+            c.Actions.Add(new DiagAction("Sound settings", settings));
+            if (c.Kind == "muted" || c.Kind == "service") return;
+            bool mic = c.Id == "sound.microphone";
+            if (mic) Cause(c, "mute-key", "A mute switch or key", "Look for a switch on the headset or its cable, and a microphone key on the keyboard.");
+            Cause(c, "wrong-device", mic ? "Windows listens to a different microphone" : "Windows plays through a different device", "Check which one is chosen in Sound settings.").With("Sound settings", settings);
+            if (c.Kind == "one") Cause(c, "balance", "The left and right balance is not even", "Sound settings, your device, then Left channel and Right channel.").With("Sound settings", settings);
+            if (c.Kind == "gaps" || c.Kind == "distorted" || c.Kind == "lost") Cause(c, "effects", "Audio effects", "Turn off audio enhancements for the device, and any equalizer such as THX, Nahimic or Dolby.").With("Playback devices", "mmsys", "Open the device's properties to find Enhancements");
+            Cause(c, "cable", "A cable, plug or wireless link", "Unplug it and try another port or cable. Charge wireless headsets.");
+            Cause(c, "audio-driver", "The sound driver", "Install the maker's newest driver, or remove the device in Device Manager and restart.").With("Open Device Manager", "devmgmt").With("Open the support page", MakerHelp.Support(x.Maker));
+            Cause(c, "hardware", mic ? "The microphone is faulty" : "The speaker or headset is faulty", "Try it on another PC or phone. If it fails there too, it is broken.");
         }
 
         static void Devices(DiagCheck c, DiagContext x)

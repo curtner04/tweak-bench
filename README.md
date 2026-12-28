@@ -119,7 +119,12 @@ only that part and compares. **I know what this was** stops counting an event yo
 `diagnostics.json` in the data folder and are ignored on another PC. Only two things change the PC, each when you press it: **Switch to Best performance**
 (Windows' power mode, with a button to put it back) and **Find a driver** followed by **Install** (through Windows Update, with administrator approval).
 
-Command line: `"Tweak Bench.exe" --diagnose [--quick] [--watch SECONDS] [file]`.
+**How thorough** sets how long the load tests run: Quick (about a minute), Thorough (15 to 20 minutes) or Long (about 2 hours), or choose each part. The processor runs every core
+together, then each alone. The memory test can take most of the free memory. The graphics test (DirectX 11, any maker) checks calculations, video memory and a drawn 3D scene, and
+compares its benchmark with this PC's last one. **Test sound** plays a quiet tone on each speaker, listens with the microphone and asks what you heard; the recording is never saved.
+Checking Windows' own files needs administrator rights. No test inside Windows reaches all of the memory: the **Windows Memory Diagnostic** button restarts the PC to do that.
+
+Command line: `"Tweak Bench.exe" --diagnose [--quick | --deep] [--gpu SECONDS] [--watch SECONDS] [file]`.
 
 ## What's using my PC
 

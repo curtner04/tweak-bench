@@ -69,6 +69,9 @@ namespace TweakBench.Tests
             Causes(t, now);
             Notes(t, now);
             Drivers(t);
+            Deep(t, now);
+            Graphics(t);
+            Sound(t);
         }
 
         static LogEvent Limited(DateTime at) { return new LogEvent { Time = at, Log = "System", Provider = "Microsoft-Windows-Kernel-Processor-Power", Id = 37, Level = 3, Message = "The speed of a processor is being limited by system firmware." }; }
@@ -180,6 +183,97 @@ namespace TweakBench.Tests
             t.Check(!DiagNotes.Load(file, "PC-B").IsExplained("log.power-loss", now.AddDays(-6)), "answers from another PC are ignored");
             System.IO.File.WriteAllText(file, "not json");
             t.Equal(null, DiagNotes.Load(file, "PC-A").PowerModeBefore, "a damaged file is empty notes");
+        }
+
+        static void Deep(T t, DateTime now)
+        {
+            t.Equal(DeepTests.FftWork(), DeepTests.FftWork(), "the transform gives the same answer every time");
+            var cores = new DeepTests.CoreResult { Tested = 32, SecondsEach = 5, Units = 9 };
+            t.Equal(CheckStatus.Good, DeepTests.CoreVerdict(cores).Status, "every core right");
+            cores.Errors[5] = 2; cores.Errors[4] = 1;
+            var bad = DeepTests.CoreVerdict(cores);
+            t.Check(bad.Status == CheckStatus.Problem && bad.Summary.Contains("thread 4 and 5"), "the unstable core is named: " + bad.Summary);
+            t.Equal(12800L, DeepTests.ReserveMb(128000), "a tenth stays free");
+            t.Equal(2048L, DeepTests.ReserveMb(8000), "at least 2 GB stays free");
+            var m = DeepTests.MemoryTest(128, 0, CancellationToken.None);
+            t.Check(m.Errors == 0 && (m.TestedMb == 0 || m.Rounds == 1), "one round over 128 MB");
+            t.Equal(CheckStatus.Good, DeepTests.MemoryVerdict(new DiagCheck("Memory", "x"), new DeepTests.MemoryResult { TestedMb = 1024, Rounds = 2 }, 4096).Status, "clean memory");
+            t.Equal(CheckStatus.Problem, DeepTests.MemoryVerdict(new DiagCheck("Memory", "x"), new DeepTests.MemoryResult { TestedMb = 1024, Rounds = 2, Errors = 1 }, 4096).Status, "one wrong value is a problem");
+            t.Equal(CheckStatus.Skipped, DeepTests.MemoryVerdict(new DiagCheck("Memory", "x"), new DeepTests.MemoryResult(), 4096).Status, "no room, no result");
+            using (var stop = new CancellationTokenSource()) { stop.Cancel(); t.Equal(0, DeepTests.MemoryTest(128, 9, stop.Token).Rounds, "Stop ends the memory test"); }
+
+            var whea = new LogEvent { Time = now, Log = "System", Provider = "Microsoft-Windows-WHEA-Logger", Id = 19, Level = 3, Message = "A corrected hardware error has occurred." };
+            var during = DeepTests.Noticed(new List<LogEvent> { whea }, now.AddMinutes(-5));
+            t.Check(during.Status == CheckStatus.Problem && !during.FromLogs, "a corrected error during the test counts");
+            t.Equal(null, DeepTests.Noticed(new List<LogEvent> { whea }, now.AddMinutes(5)), "older ones do not");
+
+            var crashes = Enumerable.Range(1, 5).Select(i => new LogEvent { Time = now.AddDays(-i), Log = "Application", Provider = "Application Error", Id = 1000, Level = 2, Message = "Faulting application name: game.exe, version: 1.0" }).ToList();
+            var apps = DeepTests.AppCrashes(crashes, 30);
+            t.Check(apps.Status == CheckStatus.Warning && apps.Summary.StartsWith("game.exe crashed"), "a program that crashes often is named: " + apps.Summary);
+            t.Equal(CheckStatus.Info, DeepTests.AppCrashes(crashes.Take(1).ToList(), 30).Status, "one crash is only information");
+            t.Equal(CheckStatus.Good, DeepTests.FilesVerdict(new DiagCheck("w", "f"), "No component store corruption detected.").Status, "clean Windows files");
+            t.Equal(CheckStatus.Warning, DeepTests.FilesVerdict(new DiagCheck("w", "f"), "The component store is repairable.").Status, "damaged Windows files");
+            foreach (var p in DiagPreset.All) { var o = new DiagOptions(); p.Fill(o); t.Check(o.CpuSeconds > 0 && o.MemoryMb + o.MemorySeconds > 0, p.Name + " tests processor and memory"); }
+        }
+
+        static void Graphics(T t)
+        {
+            var none = new List<GpuSample>();
+            var ok = new GpuTestResult { Name = "GPU", MathChecked = 1000000, MathFirst = 100, MathLast = 98, MathRate = 99, MemoryMb = 8192, MemoryRounds = 4, MemoryGbPerSecond = 200, Frames = 100, FramesChecked = 10, Fps = 300, FpsFirst = 300, FpsLast = 299 };
+            var v = GpuTest.Verdict(ok, none, null);
+            t.Check(v.Count == 2 && v[0].Status == CheckStatus.Good && v[1].Status == CheckStatus.Info, "a healthy card and its benchmark");
+            v = GpuTest.Verdict(ok, none, new GpuScore { Fps = 500, Math = 99, Memory = 200 });
+            t.Check(v[1].Status == CheckStatus.Warning && v[1].Summary.Contains("40% slower"), "much slower than last time: " + v[1].Summary);
+            t.Equal(CheckStatus.Info, GpuTest.Verdict(ok, none, new GpuScore { Fps = 320 })[1].Status, "a small difference is normal");
+            ok.MathLast = 60;
+            t.Equal("slow", GpuTest.Verdict(ok, none, null)[0].Kind, "fading speed");
+            ok.MathLast = 98; ok.MemoryErrors = 3;
+            v = GpuTest.Verdict(ok, none, null);
+            t.Check(v[0].Status == CheckStatus.Problem && v[0].Kind == "memory", "wrong video memory values");
+            ok.WrongPixels = 1;
+            t.Equal("errors", GpuTest.Verdict(ok, none, null)[0].Kind, "wrong pixels");
+            t.Equal("hot", GpuTest.Verdict(new GpuTestResult { Name = "GPU", Fps = 1 }, new List<GpuSample> { new GpuSample { TempC = 93, Util = 99 } }, null)[0].Kind, "very hot");
+            v = GpuTest.Verdict(new GpuTestResult { Name = "GPU", Lost = "It hung." }, none, null);
+            t.Check(v.Count == 1 && v[0].Status == CheckStatus.Problem, "a lost card has no benchmark");
+            t.Equal(CheckStatus.Skipped, GpuTest.Verdict(new GpuTestResult { Name = "GPU", Skipped = "No DirectX 11." }, none, null)[0].Status, "an old card is skipped");
+            var r = new DiagReport { IsPc = true };
+            r.Checks.AddRange(v);
+            DiagCauses.Apply(r, new DiagContext { GraphicsNames = { "NVIDIA X" } }, null, DateTime.Now);
+            t.Check(Of(r, "gpu.load", "graphics-driver").Actions.Any(a => a.Target.Contains("nvidia.com")), "a failing card lists its causes");
+        }
+
+        static void Sound(T t)
+        {
+            const int rate = 48000;
+            var s = new float[rate];
+            for (int i = 0; i < s.Length; i++) s[i] = (float)(0.1 * Math.Sin(2 * Math.PI * 440 * i / rate));
+            double at = AudioTest.ToneLevel(s, 0, s.Length, 440, rate), off = AudioTest.ToneLevel(s, 0, s.Length, 570, rate);
+            t.Check(Math.Abs(at - 0.1) < 0.005 && off < 0.001, "a tone is measured at its pitch only: " + at + ", " + off);
+            t.Equal(0.0, AudioTest.ToneLevel(new float[10], 0, 10, 440, rate), "too short to judge");
+            t.Check(Math.Abs(AudioTest.Loudest(s, 0, s.Length, rate) - 0.0707) < 0.002, "loudness");
+            t.Equal(8, AudioTest.ChannelNames(8).Length, "eight speakers");
+
+            Func<Heard, Heard, AudioResult> make = (l, r) =>
+            {
+                var a = new AudioResult { Output = "Speakers", Outputs = { "Speakers" }, Input = "Mic", Inputs = { "Mic" }, Volume = 0.5, Voice = 0.05, Floor = 0.001 };
+                a.Channels.Add(new AudioChannel { Name = "Left", Sent = 0.1, Picked = 0.01, Quiet = 0.0001, Heard = l });
+                a.Channels.Add(new AudioChannel { Name = "Right", Sent = 0.1, Picked = 0.01, Quiet = 0.0001, Heard = r });
+                return a;
+            };
+            Func<AudioResult, string, DiagCheck> one = (a, id) => AudioTest.Verdict(a).First(c => c.Id == id);
+            t.Check(AudioTest.Verdict(make(Heard.Clear, Heard.Clear)).All(c => c.Status == CheckStatus.Good), "everything heard");
+            t.Check(one(make(Heard.Clear, Heard.Nothing), "sound.output").Summary.Contains("right"), "the silent speaker is named");
+            t.Equal("distorted", one(make(Heard.Distorted, Heard.Clear), "sound.output").Kind, "distortion");
+            var q = make(Heard.NotAsked, Heard.NotAsked); q.Channels[1].Picked = 0;
+            t.Equal(CheckStatus.Info, one(q, "sound.output").Status, "not hearing it with the microphone proves nothing (headphones)");
+            q = make(Heard.Clear, Heard.Clear); q.Channels[0].Sent = 0;
+            t.Equal("lost", one(q, "sound.windows").Kind, "a tone Windows lost");
+            q = make(Heard.Clear, Heard.Clear); q.MicSilent = true; q.Voice = 0;
+            t.Equal("silent", one(q, "sound.microphone").Kind, "a dead microphone");
+            q = make(Heard.Clear, Heard.Clear); q.MicBlocked = true;
+            t.Equal("blocked", one(q, "sound.microphone").Kind, "privacy settings block it");
+            q = new AudioResult { StoppedServices = { "Windows Audio" } };
+            t.Check(AudioTest.Verdict(q)[0].Status == CheckStatus.Problem && AudioTest.Verdict(q).Count == 2, "a stopped service");
         }
 
         static void Drivers(T t)

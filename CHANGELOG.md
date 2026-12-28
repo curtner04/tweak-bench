@@ -1,5 +1,16 @@
 # Tweak Bench changelog
 
+## 1.27.0 - 2026-12-28
+
+- **Diagnostics** can test much longer and deeper. Choose **Quick** (about a minute, as before), **Thorough** (15 to 20 minutes) or **Long** (about 2 hours), or set the processor, memory and graphics tests one by one. The PC stays awake while a test runs, and Stop ends it at any time.
+- **Processor**: up to 3 hours. Every core works together on two kinds of calculation, then each core alone at its highest speed. A wrong answer names the core, which helps to find an unstable undervolt or curve optimizer setting.
+- **Memory**: most of the free memory instead of up to 2 GB, with six patterns and their opposites, once or for up to 45 minutes. Windows and open programs keep the rest, so the button for the full Windows Memory Diagnostic stays, and its result now shows in the report.
+- **Graphics card**: a stress test for NVIDIA, AMD and Intel. It compares calculations at full load, fills most of the free video memory and reads it back, and draws a 3D scene whose pixels must be the same every time. It ends with a benchmark that is compared with this PC's last one. It runs in its own process, so a driver crash does not take Tweak Bench down.
+- **Test sound**: checks Windows' sound service, devices, volume and gaps, plays a quiet tone on each speaker, listens with the microphone and asks what you heard. Your recording is never saved.
+- **Windows and programs**: programs that crash often, and, as administrator with the longer tests, whether Windows' own files are damaged.
+- After the tests, Diagnostics reads what Windows logged while they ran. Hardware errors that were corrected on the way are reported even when every answer was right.
+- Command line: `--diagnose [--quick | --deep] [--gpu SECONDS]`.
+
 ## 1.26.0 - 2026-12-28
 
 - **Diagnostics** says what it found and why. The top of the result lists every finding in one sentence with a **Show** button, and keeps what this run measured apart from what Windows recorded in the weeks before, with the date it last happened. A single stop without a crash record is now "Worth a look" instead of "Problem", because it is most often a power cut.

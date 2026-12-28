@@ -33,6 +33,8 @@ namespace TweakBench.Tools
             public List<Entry> Explained = new List<Entry>();
             /// <summary>The power mode before "Switch to Best performance", or "".</summary>
             public string PowerModeBefore = "";
+            /// <summary>Each graphics card's last benchmark on this PC.</summary>
+            public List<GpuScore> Scores = new List<GpuScore>();
         }
 
         readonly string file, pc;
@@ -53,6 +55,7 @@ namespace TweakBench.Tools
                 if (d == null || d.Schema != 1 || !string.Equals(d.Pc, n.pc, StringComparison.OrdinalIgnoreCase)) return n;
                 d.RuledOut = Clean(d.RuledOut); d.Explained = Clean(d.Explained);
                 d.PowerModeBefore = d.PowerModeBefore ?? "";
+                d.Scores = (d.Scores ?? new List<GpuScore>()).Where(x => x != null && !string.IsNullOrEmpty(x.Card)).ToList();
                 n.data = d;
             }
             catch (Exception) { }
@@ -96,6 +99,14 @@ namespace TweakBench.Tools
         }
 
         public void SetExplained(string check, DateTime? newest) { Put(data.Explained, check, newest); }
+
+        public GpuScore Score(string card) { return data.Scores.FirstOrDefault(s => s.Card == card); }
+
+        /// <summary>Keeps this run's benchmarks for the next comparison.</summary>
+        public void SetScores(IEnumerable<GpuScore> scores)
+        {
+            foreach (var s in scores) { data.Scores.RemoveAll(x => x.Card == s.Card); data.Scores.Add(s); }
+        }
 
         public Guid? PowerModeBefore
         {
