@@ -64,6 +64,137 @@ namespace TweakBench.Tests
             r.Checks.Add(gd);
             t.Check(r.Headline.Contains("graphics card"), "headline names the area");
             t.Check(r.Text("x").Contains("[PROBLEM]"), "report text");
+
+            Findings(t, now);
+            Causes(t, now);
+            Notes(t, now);
+            Drivers(t);
+        }
+
+        static LogEvent Limited(DateTime at) { return new LogEvent { Time = at, Log = "System", Provider = "Microsoft-Windows-Kernel-Processor-Power", Id = 37, Level = 3, Message = "The speed of a processor is being limited by system firmware." }; }
+
+        static DiagCheck Slow(PowerState p, double start, double end)
+        {
+            return Diagnostics.CpuVerdict(new DiagCheck(Diagnostics.Processor, "Load test") { Id = "cpu.load", Part = DiagPart.Processor }, new Diagnostics.CpuResult { Units = 9, Threads = 20, StartPerf = start, EndPerf = end, MinPerf = end, Power = p }, 30);
+        }
+
+        static void Findings(T t, DateTime now)
+        {
+            // 20 threads log one event each per slowdown: 6 slowdowns, not 120.
+            var events = new List<LogEvent>();
+            for (int i = 0; i < 6; i++) for (int k = 0; k < 20; k++) events.Add(Limited(now.AddDays(-i - 1).AddMilliseconds(k * 20)));
+            var logs = Diagnostics.LogChecks(events, now.AddDays(-30), now, new PcFacts(), 30);
+            var slowed = logs.First(c => c.Id == "cpu.slowed");
+            t.Check(slowed.Summary.Contains("6 times"), "one slowdown per burst: " + slowed.Summary);
+            t.Equal(CheckStatus.Warning, slowed.Status, "six slowdowns are worth a look");
+            t.Check(slowed.FromLogs && slowed.When(now).Contains("not this run's tests"), "older records say so");
+            t.Check(slowed.When(now.AddDays(-20)).Contains("during this run"), "an event after the start is this run's");
+
+            var r = new DiagReport { Started = now, IsPc = true };
+            r.Checks.Add(slowed);
+            r.Checks.Add(new DiagCheck(Diagnostics.Memory, "Memory test").Set(CheckStatus.Good, ""));
+            t.Check(r.Headline.StartsWith("This run's tests found nothing wrong. Windows' records") && r.Headline.Contains("processor (slowed by firmware)"), "only older records: " + r.Headline);
+            var load = Slow(new PowerState(), 62, 60);
+            r.Checks.Add(load);
+            t.Check(r.Headline.StartsWith("This run found something worth a look: processor (load test)."), "this run first: " + r.Headline);
+            t.Check(ReferenceEquals(load, r.Findings[0]), "this run's finding leads the list");
+            slowed.Explained = true;
+            t.Check(r.Findings.Count == 1 && r.Count(CheckStatus.Warning) == 1, "an explained event no longer counts");
+
+            t.Check(load.SlowFromStart && load.Summary.Contains("60%"), "slow from the start is named");
+            var fading = Slow(new PowerState(), 120, 75);
+            t.Check(fading.Status == CheckStatus.Warning && !fading.SlowFromStart, "fading under load is told apart");
+            t.Equal(CheckStatus.Good, Slow(new PowerState(), 130, 118).Status, "a small drop is fine");
+
+            var again = new DiagReport { Started = now.AddMinutes(5), IsPc = true };
+            again.Checks.Add(Slow(new PowerState(), 118, 115));
+            r.Merge(again, DiagPart.Processor);
+            var after = r.Checks.Single(c => c.Id == "cpu.load");
+            t.Check(after.Status == CheckStatus.Good && after.When(now).Contains("Before: 60% of base speed. Now: 115% of base speed."), "testing again compares: " + after.When(now));
+            t.Equal(3, r.Checks.Count, "the other results stay");
+        }
+
+        static DiagCause Of(DiagReport r, string check, string cause) { return r.Checks.First(c => c.Id == check).Causes.FirstOrDefault(k => k.Id == cause); }
+
+        static void Causes(T t, DateTime now)
+        {
+            var plugged = new PowerState { HasBattery = true, PluggedIn = true, DrainMw = 0, Mode = PowerMode.Balanced };
+            var r = new DiagReport { Started = now, IsPc = true };
+            r.Checks.Add(Slow(plugged, 62, 60));
+            var x = new DiagContext { Power = plugged, Maker = "Razer" };
+            DiagCauses.Apply(r, x, null, now);
+            t.Check(Of(r, "cpu.load", "battery").Measured, "plugged in rules out the battery");
+            t.Check(!Of(r, "cpu.load", "charger").Measured, "a charger that keeps up is not proof");
+            t.Equal("powermode", Of(r, "cpu.load", "power-mode").Actions.Single().Target, "the power mode can be switched there");
+            t.Equal(0, Of(r, "cpu.load", "maker-mode").Actions.Count, "no button for an app that is not installed");
+            t.Check(Of(r, "cpu.load", "maker-mode").How.Contains("Razer Synapse"), "the maker's app is named");
+            t.Check(r.Checks[0].Causes.Last().Measured, "ruled-out causes come last");
+            t.Check(r.Text("x").Contains("ruled out by the test"), "causes are in the copied report");
+
+            r.Checks[0] = Slow(new PowerState { HasBattery = true, PluggedIn = false, Mode = PowerMode.BestPerformance }, 62, 60);
+            DiagCauses.Apply(r, x, null, now);
+            t.Check(Of(r, "cpu.load", "battery").Likely && Of(r, "cpu.load", "power-mode").Measured, "on battery, already at best performance");
+            r.Checks[0] = Slow(new PowerState { HasBattery = true, PluggedIn = true, DrainMw = 9000 }, 62, 60);
+            DiagCauses.Apply(r, x, null, now);
+            t.Check(Of(r, "cpu.load", "charger").Likely, "draining while plugged in points to the charger");
+            r.Checks[0] = Slow(new PowerState(), 62, 60);
+            DiagCauses.Apply(r, new DiagContext(), null, now);
+            t.Check(Of(r, "cpu.load", "battery") == null && Of(r, "cpu.load", "maker-mode") == null, "a desktop is not asked about batteries");
+            r.Checks[0].Status = CheckStatus.Good;
+            DiagCauses.Apply(r, x, null, now);
+            t.Equal(0, r.Checks[0].Causes.Count, "nothing to explain when it is good");
+
+            var sample = Diagnostics.Sample(now);
+            t.Check(sample.Checks.Where(c => c.Matters && c.Id.StartsWith("log.")).All(c => c.Causes.Count > 0), "stops list their causes");
+        }
+
+        static void Notes(T t, DateTime now)
+        {
+            string file = System.IO.Path.Combine(t.TempFolder(), "diagnostics.json");
+            var n = DiagNotes.Load(file, "PC-A");
+            var r = new DiagReport { Started = now, IsPc = true };
+            r.Checks.Add(Slow(new PowerState(), 62, 60));
+            r.Checks.Add(new DiagCheck(Diagnostics.Stability, "Stops") { Id = "log.power-loss", FromLogs = true, LastSeen = now.AddDays(-6) }.Set(CheckStatus.Warning, "Stopped"));
+            var x = new DiagContext();
+            DiagCauses.Apply(r, x, n, now);
+            t.Equal("", DiagCauses.Left(r.Checks[0]), "several causes open");
+            n.SetRuledOut("cpu.load", "heat", true, now);
+            n.SetExplained("log.power-loss", r.Checks[1].LastSeen);
+            n.PowerModeBefore = PowerMode.Balanced;
+            n.Save();
+
+            n = DiagNotes.Load(file, "PC-A");
+            DiagCauses.Apply(r, x, n, now);
+            t.Check(!Of(r, "cpu.load", "heat").Open, "a tick is remembered");
+            t.Check(DiagCauses.Left(r.Checks[0]).StartsWith("That leaves one: an undervolt"), "the last cause is named: " + DiagCauses.Left(r.Checks[0]));
+            t.Check(r.Checks[1].Explained, "an explained stop is remembered");
+            t.Check(n.PowerModeBefore == PowerMode.Balanced, "the earlier power mode is remembered");
+            n.SetRuledOut("cpu.load", "limits", true, now);
+            DiagCauses.Apply(r, x, n, now);
+            t.Check(DiagCauses.Left(r.Checks[0]).StartsWith("Everything on this list is ruled out"), "nothing left");
+            r.Checks[1].LastSeen = now.AddMinutes(-1);
+            DiagCauses.Apply(r, x, n, now);
+            t.Check(!r.Checks[1].Explained, "a newer stop counts again");
+            t.Equal(null, n.RuledOutAt("cpu.load", "heat", now.AddDays(90)), "old answers are forgotten");
+            t.Check(n.Forget("cpu.load") && n.RuledOutAt("cpu.load", "heat", now) == null, "a good result starts fresh");
+            t.Check(!DiagNotes.Load(file, "PC-B").IsExplained("log.power-loss", now.AddDays(-6)), "answers from another PC are ignored");
+            System.IO.File.WriteAllText(file, "not json");
+            t.Equal(null, DiagNotes.Load(file, "PC-A").PowerModeBefore, "a damaged file is empty notes");
+        }
+
+        static void Drivers(T t)
+        {
+            const string id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+            var offers = DriverFinder.Parse("[{\"UpdateId\":\"" + id + "\",\"Title\":\"Maker - System - 1.0\",\"HardwareId\":\"usb\\\\vid_1532&pid_0001\",\"Date\":\"2026-01-02\"},{\"UpdateId\":\"' ; bad\",\"Title\":\"x\",\"HardwareId\":\"y\"}]");
+            t.Equal(1, offers.Count, "an offer without a real id is dropped");
+            t.Equal(1, DriverFinder.For(offers, new[] { @"USB\VID_1532&PID_0001&REV_0100", @"USB\VID_1532&PID_0001" }).Count, "matched by hardware id");
+            t.Equal(0, DriverFinder.For(offers, new[] { @"PCI\OTHER" }).Count, "other devices' drivers are not offered");
+            t.Equal(0, DriverFinder.Parse("[]").Count, "no offers");
+            t.Check(DriverFinder.InstallScript(id).Contains("UpdateID='" + id + "'"), "installs that update only");
+            t.Throws<FormatException>(() => DriverFinder.InstallScript("' or 1=1"), "only an id reaches the elevated script");
+            t.Check(Diagnostics.IsRazer("RzVirt_01", new string[0]) && Diagnostics.IsRazer("Mouse", new[] { @"USB\VID_1532&PID_0001" }) && !Diagnostics.IsRazer("Realtek", new string[0]), "Razer parts are recognised");
+            t.Equal("https://mysupport.razer.com/", MakerHelp.Support("Razer CH580"), "support page by maker");
+            t.Equal(null, MakerHelp.Support("System manufacturer"), "unknown makers have none");
         }
     }
 }

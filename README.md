@@ -110,8 +110,16 @@ Scans, selections, app records, checks and the last cleanup report stay in memor
 **Diagnostics** (under Tools) has two parts. **Run diagnostic** takes about a minute: it reads Windows' device status, drive health,
 battery capacity and the last 30 days of logs, asks `nvidia-smi` for NVIDIA cards' sensors, writes and reads back up to 2 GB of memory,
 and runs every processor thread at full load for 30 seconds checking each answer. **Watch while you play** samples an NVIDIA card
-every second while a game or benchmark runs, because a failing card usually only misbehaves under load. Nothing on the PC is changed.
-Drive wear and temperature need administrator rights. Command line: `"Tweak Bench.exe" --diagnose [--quick] [--watch SECONDS] [file]`.
+every second while a game or benchmark runs, because a failing card usually only misbehaves under load. The tests change nothing on the PC.
+Drive wear and temperature need administrator rights.
+
+The result starts with every finding in one sentence. What this run measured is kept apart from what Windows recorded in the weeks before.
+A finding lists **what it could be**: Tweak Bench rules out what it can measure, you tick what you checked, and **Run this test again** repeats
+only that part and compares. **I know what this was** stops counting an event you can explain until it happens again. Your ticks are kept in
+`diagnostics.json` in the data folder and are ignored on another PC. Only two things change the PC, each when you press it: **Switch to Best performance**
+(Windows' power mode, with a button to put it back) and **Find a driver** followed by **Install** (through Windows Update, with administrator approval).
+
+Command line: `"Tweak Bench.exe" --diagnose [--quick] [--watch SECONDS] [file]`.
 
 ## What's using my PC
 

@@ -1,5 +1,15 @@
 # Tweak Bench changelog
 
+## 1.25.0 - 2026-12-28
+
+- **Diagnostics** says what it found and why. The top of the result lists every finding in one sentence with a **Show** button, and keeps what this run measured apart from what Windows recorded in the weeks before, with the date it last happened. A single stop without a crash record is now "Worth a look" instead of "Problem", because it is most often a power cut.
+- **I know what this was** on a finding from Windows' records stops counting it. If it happens again, it comes back.
+- **What it could be**: findings with several possible causes list them, each with a tick for "checked, not it". Tweak Bench rules out what it can measure by itself, such as battery power when the charger was plugged in for the whole test, marks the most likely one, and says so when one is left. Ticks are remembered for 60 days, or until the check comes back good.
+- **Run this test again** repeats only that part and shows the result before and after.
+- Buttons where the advice is: **Switch to Best performance** (with a button to put the power mode back), open the laptop maker's app and support page, graphics drivers, Device Manager, and **Find a driver**, which asks Windows Update for a device without a driver and installs it once you confirm.
+- The processor test tells "slow from the first seconds" (a power limit) from "slowed down during the test" (heat), and records whether the charger was plugged in and keeping up.
+- **Slowed by firmware** counts slowdowns instead of log lines. Windows writes one line per processor thread, so 120 lines on a 20-thread laptop can be 6 slowdowns.
+
 ## 1.24.0 - 2026-12-22
 
 - The **Motherboard** page now shows the ports on the back of your PC next to the board, seen from behind. Each USB port shows what is plugged in and the port's top speed. Point at one, tap it or press Tab to compare the two, such as "A 12 Mbps receiver in a 10 Gbps port. That is all it needs."
