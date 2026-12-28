@@ -52,6 +52,7 @@ namespace TweakBench.App
                 else if (p.Tweak.NeedsAdmin && !ctx.IsElevated) row.Blocked = "Needs administrator rights, so it will be skipped.";
                 else if (model.WrongUserReason(p.Tweak) != null) row.Blocked = "Skipped: Tweak Bench is running as a different Windows account than the one you are signed in with.";
                 else if (st != null && ((p.TurnOn && st.State == TweakState.On) || (!p.TurnOn && st.State == TweakState.Off))) row.Blocked = "Already " + (p.TurnOn ? "on" : "off") + ".";
+                else if (!p.TurnOn && st != null && st.TurnOffBlocked != null) row.Blocked = st.TurnOffBlocked;
                 rows.Add(row);
             }
 
@@ -168,7 +169,8 @@ namespace TweakBench.App
                 {
                     // Only promise exact values when History holds them; otherwise turning off sets the Windows default.
                     TweakStatus st = model.StatusOf(t);
-                    if (st != null && st.HasUndo) meta.Children.Add(Chip("Restores the values from before Tweak Bench turned it on", "Good", "GoodBg"));
+                    if (st != null && st.TurnOffBlocked != null) meta.Children.Add(Chip("Cannot verify the saved account", "Warn", "WarnBg"));
+                    else if (st != null && st.HasUndo) meta.Children.Add(Chip("Restores the values from before Tweak Bench turned it on", "Good", "GoodBg"));
                     else meta.Children.Add(Chip("Sets the Windows default", "Warn", "WarnBg"));
                 }
                 if (t.TakesEffect != Takes.Immediately)

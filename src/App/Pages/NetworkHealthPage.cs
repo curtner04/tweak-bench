@@ -20,7 +20,7 @@ namespace TweakBench.App
     /// reads Windows' network events; the drop monitor ("Tweak Bench.exe --net-monitor", no window) records every drop with where it
     /// happened, also while Tweak Bench is closed. Read-only apart from the monitor's own log files and its sign-in entry.
     /// </summary>
-    public sealed class NetworkHealthPage : PageBase
+    public sealed partial class NetworkHealthPage : PageBase
     {
         static readonly int[] ReportDays = { 1, 7, 30 };
 
@@ -33,7 +33,7 @@ namespace TweakBench.App
         /// <summary>True after Show earlier drops: the drop report ignores the fresh start until Hide earlier drops.</summary>
         bool showEarlier;
         CheckBox freshBox;
-        readonly StackPanel freshLine = new StackPanel { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 0) };
+        readonly WrapPanel freshLine = new WrapPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 0) };
         ComboBox burstBox;
         CheckBox dropAlertBox, patternAlertBox;
         TrayNotifier testNotifier;
@@ -45,7 +45,7 @@ namespace TweakBench.App
         ProgressBar bar;
         TextBlock progressText;
         readonly StackPanel results = new StackPanel();
-        readonly StackPanel chartHost = new StackPanel();
+        StackPanel chartHost;
         readonly StackPanel tabHost = new StackPanel();
 
         /// <summary>A result the page keeps: the latest network check, drop report and stress tests, so each can be shown again or hidden.</summary>
@@ -64,7 +64,7 @@ namespace TweakBench.App
 
         public override string Id { get { return "network-health"; } }
         public override string Title { get { return "Network health"; } }
-        public override string Subtitle { get { return "Find out why your connection drops or lags, and keep a log of drops with their likely cause."; } }
+        public override string Subtitle { get { return "Check your internet connection and find out what to do next."; } }
         public override string Glyph { get { return ""; } }
 
         public static string AppExePath { get { return NotificationPanel.AppExePath; } }
@@ -83,24 +83,40 @@ namespace TweakBench.App
         protected override FrameworkElement Build()
         {
             var root = new StackPanel();
-            var intro = Ui.Para("Check my network takes about 15 seconds. It tests each step separately (this PC's connection and Wi-Fi, your router, the internet and DNS) so a problem can be pinned to one of them, reads what Windows logged about the network in the last 7 days, and says what to do. It changes nothing.", "Muted", 13);
-            intro.Margin = new Thickness(0, 0, 0, 10);
-            root.Children.Add(intro);
+            checkButton = Ui.Button("Check my internet", StartCheck, "Primary");
+            checkButton.FontSize = 16;
+            checkButton.MinHeight = 43;
+            stopButton = Ui.Button("Stop", Stop, "Ghost");
+            stopButton.FontSize = 16;
+            copyButton = Ui.Button("Copy summary", CopySummary, "Ghost", "Leaves out network names, addresses, app activity and notes");
+            copyButton.FontSize = 15;
+            copyButton.MinHeight = 43;
+            bar = new ProgressBar { Height = 6, Minimum = 0, Maximum = 100 };
+            progressText = Ui.Text("", "Text", false, 16, true);
+            top.Children.Add(results);
+            top.Children.Add(progressText);
+            top.Children.Add(bar);
+            progressText.Margin = bar.Margin = new Thickness(0, 12, 0, 0);
+            networkSettings = Ui.Button("Open network settings", OpenNetworkSettings, "Ghost");
+            networkSettings.FontSize = 15;
+            networkSettings.MinHeight = 43;
+            var actions = Actions(networkSettings, checkButton, copyButton, stopButton);
+            System.Windows.Automation.AutomationProperties.SetLiveSetting(results, System.Windows.Automation.AutomationLiveSetting.Polite);
+            System.Windows.Automation.AutomationProperties.SetLiveSetting(feedback, System.Windows.Automation.AutomationLiveSetting.Polite);
+            actions.Margin = new Thickness(0, 12, 0, 0);
+            top.Children.Add(actions);
+            feedback.Margin = new Thickness(0, 7, 0, 0);
+            top.Children.Add(feedback);
+            root.Children.Add(Ui.Card(top, new Thickness(21, 18, 21, 15)));
+            root.Children.Add(details);
+            root.Children.Add(tabHost);
 
-            checkButton = Ui.IconButton("", "Check my network", StartCheck, "Primary", "Test the connection step by step");
-            stopButton = Ui.IconButton("", "Stop", Stop, "Ghost", "Stop the check");
-            copyButton = Ui.IconButton("", "Copy report", Copy, "Ghost", "Copy the results as text, for example to send to your internet provider");
-            dnsButton = Ui.IconButton("", "Choose DNS…", () => Ctx.Navigate("network"), "Ghost", "Open the DNS chooser on the Network page");
-            root.Children.Add(ToolsUi.Toolbar(checkButton, stopButton, copyButton, dnsButton));
-
-            // ---- the drop monitor
-            var head = Ui.Text("Drop monitor", "Text", true, 14);
-            var text = Ui.Para("Checks your router and the internet every second and DNS every 30 seconds, and records every drop with where it happened: this PC or its Wi-Fi, the router, or the modem and internet provider. Sleep is not counted. It runs in the background without a window or administrator rights, also while Tweak Bench is closed, and starts when you sign in. Its log stays on this PC.", "Muted", 12);
-            monitorBox = Ui.Style(new CheckBox { Content = "Monitor for drops in the background", HorizontalAlignment = HorizontalAlignment.Left }, "Switch");
-            monitorBox.IsChecked = Ctx.Settings.NetworkMonitor;
+            var text = Ui.Para("When this is on, Tweak Bench checks the connection in the background, even after you close the window. It starts when you sign in. Your records stay on this computer and can include network names and which apps were active.", "Text", 15);
+            monitorBox = Ui.Style(new CheckBox { Content = "Watch for interruptions", FontSize = 15, HorizontalAlignment = HorizontalAlignment.Left }, "Switch");
+            monitorBox.IsChecked = Ctx.IsDemo || Ctx.Settings.NetworkMonitor;
             monitorBox.Click += (s, e) => OnToggle();
             pillHost = new Border { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-            monitorText = Ui.Text("", "Muted", false, 12, true);
+            monitorText = Ui.Text("", "Text", false, 14, true);
             monitorText.VerticalAlignment = VerticalAlignment.Center;
             var statusRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 2, 0, 0) };
             statusRow.Children.Add(pillHost);
@@ -113,39 +129,38 @@ namespace TweakBench.App
             markButton = Ui.IconButton("\uE70F", "Mark a change…", ToggleMarks, "Ghost", "Note something you changed (a new router, a setting, a cable) so the drop report compares before and after");
             freshButton = Ui.IconButton("\uE72C", "Start fresh…", OpenFresh, "Ghost", "After a change, count drops from now on so earlier ones stop distracting. Nothing is deleted, and earlier drops can be shown again.");
             var alerts = AlertSettings.Read();
-            dropAlertBox = new CheckBox { Content = "Notify me when the connection drops (after 10 seconds) and when it is back", IsChecked = alerts.Drops, Margin = new Thickness(0, 2, 0, 0) };
-            patternAlertBox = new CheckBox { Content = "Notify me about patterns: repeated drops, frequent blips, a drop right after heavy activity", IsChecked = alerts.Patterns };
+            dropAlertBox = new CheckBox { Content = "Tell me when I lose my connection for 10 seconds and when it comes back", IsChecked = alerts.Drops, Margin = new Thickness(0, 2, 0, 0) };
+            patternAlertBox = new CheckBox { Content = "Tell me about repeated problems or interruptions after heavy use", IsChecked = alerts.Patterns };
             dropAlertBox.Click += (s, e) => SaveAlerts();
             patternAlertBox.Click += (s, e) => SaveAlerts();
             var testAlert = Ui.Button("Send a test notification", TestAlert, "Link", "Shows a notification the way the monitor would");
-            var card = Ui.Card(Ui.Stack(6, head, text, monitorBox, statusRow, dropAlertBox, patternAlertBox, testAlert, Ui.Row(12, rangeBox, reportButton, freshButton, markButton, folderButton), freshLine, markPanel));
-            card.Margin = new Thickness(0, 0, 0, 14);
-            root.Children.Add(card);
+            testAlert.IsEnabled = !Ctx.IsDemo;
+            var historyPanel = Ui.Stack(9, text, monitorBox, statusRow, dropAlertBox, patternAlertBox, testAlert,
+                Ui.Text("Connection history", "Text", true, 16), Actions(rangeBox, reportButton, freshButton, markButton, folderButton), freshLine, markPanel);
+            root.Children.Add(Disclosure("\uE81C", "Does your internet cut out?", monitoring, historyPanel));
 
-            // ---- stress tests
-            var stressHead = Ui.Text("Stress tests", "Text", true, 14);
-            var stressText = Ui.Para("Bufferbloat test: downloads and then uploads as fast as possible for 10 seconds each (Cloudflare's speed test, a few hundred MB) and measures how much slower the connection answers while it is full. Calls and games lag when this grows. Connection burst: opens hundreds of connections within 5 seconds, like a browser restoring many tabs, and watches whether the router and the internet keep up. Both take about 30 seconds. The drop monitor may log blips meanwhile.", "Muted", 12);
-            bloatButton = Ui.IconButton("\uE9D9", "Bufferbloat test", StartBloat, "Ghost", "How much the connection slows down when it is full");
+            detailedButton = Ui.Button("Detailed network check", StartDetailed, "Ghost");
+            dnsButton = Ui.Button("Choose DNS…", () => Ctx.Navigate("network"), "Ghost", "Open the DNS chooser on the Network page");
+            bloatButton = Ui.Button("Bufferbloat test…", StartBloat, "Ghost", "How much the connection slows down when it is full");
             burstBox = new ComboBox { Width = 150, ToolTip = "How many connections to open at once (a browser opening 200 tabs can make 1,000 or more)" };
             foreach (int n in BurstTest.Sizes) burstBox.Items.Add(n.ToString("N0", CultureInfo.CurrentCulture) + " connections");
             burstBox.SelectedIndex = 1;
-            burstButton = Ui.IconButton("\uE945", "Connection burst test", StartBurst, "Ghost", "Open many connections at once and see whether the router keeps up");
-            var stressCard = Ui.Card(Ui.Stack(6, stressHead, stressText, Ui.Row(12, bloatButton, burstBox, burstButton)));
-            stressCard.Margin = new Thickness(0, 0, 0, 14);
-            root.Children.Add(stressCard);
-
-            bar = new ProgressBar { Height = 4, Minimum = 0, Maximum = 100, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6) };
-            progressText = Ui.Text("", "Muted", false, 12);
-            progressText.Margin = new Thickness(0, 0, 0, 10);
-            root.Children.Add(bar);
-            root.Children.Add(progressText);
-            root.Children.Add(tabHost);
-            root.Children.Add(results);
+            burstButton = Ui.Button("Connection burst test…", StartBurst, "Ghost", "Open many connections at once and see whether the router keeps up");
+            var tools = Ui.Stack(8, Ui.Text("What the quick check does", "Text", true, 16),
+                Ui.Para("It checks this computer, your router and website lookups, contacts Google, Cloudflare and Microsoft, and looks at the last 7 days of connection history.", "Text", 15),
+                Ui.Text("Router and Wi-Fi details", "Text", true, 16),
+                Ui.Para("The detailed check also looks at nearby Wi-Fi networks, follows the path to the internet and reads available router status pages. Use it only on a network you manage or have permission to check.", "Muted", 14),
+                Actions(detailedButton, dnsButton),
+                Ui.Text("Tests for a busy network", "Text", true, 16),
+                Ui.Para("Bufferbloat measures delays during large downloads and uploads. A burst opens many connections at once. Both can interrupt calls and affect other people for about 30 seconds.", "Muted", 14),
+                Actions(bloatButton, burstBox, burstButton));
+            root.Children.Add(Disclosure("\uE713", "Advanced tests and settings", Ui.Para("How the check works, router details and tests for heavy use.", "Muted", 14), tools));
 
             timer.Tick += (s, e) => { if (root.IsVisible) RefreshMonitor(); };
             if (!Ctx.IsDemo) timer.Start();
             UpdateButtons();
-            ShowMonitorState(Ctx.IsDemo ? DemoStatus() : null, Ctx.IsDemo);
+            if (Ctx.IsDemo) ShowMonitorState(DemoStatus(), true);
+            else monitoring.Text = "Checking whether monitoring is on…";
             ShowFreshLine();
             Select(current);
             return root;
@@ -155,27 +170,41 @@ namespace TweakBench.App
 
         void UpdateButtons()
         {
-            checkButton.IsEnabled = !running && !Ctx.IsDemo;
-            bloatButton.IsEnabled = burstButton.IsEnabled = burstBox.IsEnabled = !running && !Ctx.IsDemo;
-            monitorBox.IsEnabled = !syncing && !Ctx.IsDemo;
-            reportButton.IsEnabled = !running;
-            markButton.IsEnabled = !Ctx.IsDemo;
+            bool idle = !running && !loading;
+            checkButton.IsEnabled = idle && !Ctx.IsDemo;
+            checkButton.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
+            detailedButton.IsEnabled = bloatButton.IsEnabled = burstButton.IsEnabled = burstBox.IsEnabled = idle && !Ctx.IsDemo;
+            monitorBox.IsEnabled = !syncing && !Ctx.IsDemo && !Ctx.UpdatePending;
+            reportButton.IsEnabled = idle;
+            markButton.IsEnabled = freshButton.IsEnabled = folderButton.IsEnabled = idle && !Ctx.IsDemo;
+            freshLine.IsEnabled = markPanel.IsEnabled = idle;
             dropAlertBox.IsEnabled = patternAlertBox.IsEnabled = !Ctx.IsDemo;
-            rangeBox.IsEnabled = !running;
+            rangeBox.IsEnabled = idle;
             stopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
-            copyButton.IsEnabled = report != null && !running;
-            bar.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+            stopButton.IsEnabled = running && cts != null && !cts.IsCancellationRequested;
+            networkSettings.Visibility = idle && report != null && !report.Cancelled && report.Network != null && report.Network.OfferSettings ? Visibility.Visible : Visibility.Collapsed;
+            networkSettings.IsEnabled = !Ctx.IsDemo;
+            copyButton.Visibility = idle && report != null && report.Network != null && !report.Cancelled ? Visibility.Visible : Visibility.Collapsed;
+            progressText.Visibility = bar.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
+            bar.IsIndeterminate = loading;
+            tabHost.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         }
 
         // ------------------------------------------------------------------ the check
 
         void StartCheck()
         {
-            RunTest("network check", "Checking the network", (progress, ct) => NetworkCheck.Run(7, progress, ct));
+            RunTest("network check", "Checking the network", (progress, ct) => NetworkCheck.Run(7, progress, ct, false));
+        }
+
+        void StartDetailed()
+        {
+            RunTest("detailed network check", "Checking the router and network", (progress, ct) => NetworkCheck.Run(7, progress, ct, true));
         }
 
         void StartBloat()
         {
+            if (!Ui.Confirm(Ctx.Window, "This uses as much bandwidth as possible for about 20 seconds. It can transfer hundreds of MB or more through Cloudflare and may interrupt calls. Avoid it on a limited data plan.\n\nStart the test?", "Heavy data use")) return;
             RunTest("bufferbloat test", "Testing latency under load", (progress, ct) =>
             {
                 DateTime started = DateTime.Now;
@@ -188,6 +217,7 @@ namespace TweakBench.App
         void StartBurst()
         {
             int n = BurstTest.Sizes[Math.Max(0, burstBox.SelectedIndex)];
+            if (!Ui.Confirm(Ctx.Window, "This opens up to " + n + " connections at once and may disrupt other people on this network. Only continue if you have permission.\n\nStart the test?", "Heavy network use")) return;
             RunTest("connection burst test", "Opening " + n + " connections", (progress, ct) =>
             {
                 DateTime started = DateTime.Now;
@@ -200,47 +230,64 @@ namespace TweakBench.App
         /// <summary>Runs a check or test in the background with progress, then shows its report.</summary>
         void RunTest(string title, string busy, Func<Action<string, int>, CancellationToken, DiagReport> work)
         {
-            if (running) return;
+            if (running || loading || Ctx.IsDemo || Ctx.UpdatePending) return;
+            if (!string.IsNullOrEmpty(Ctx.Engine.WrongUserReason) || (Ctx.IsElevated && !LensCleanup.SameSessionUser()))
+            {
+                ShowFeedback("Please reopen Tweak Bench as the person signed in to Windows to run a network check.");
+                BackToResult();
+                return;
+            }
             running = true;
             cts = new CancellationTokenSource();
             var ct = cts.Token;
             bar.Value = 0;
             progressText.Text = "Starting…";
+            Render();
+            BackToResult();
             UpdateButtons();
             Action<string, int> progress = (s, p) => Ctx.OnUi(() =>
             {
-                if (!running) return;
+                if (!running || ct.IsCancellationRequested || cts.Token != ct) return;
                 progressText.Text = s;
                 if (p >= 0) bar.Value = p;
             });
             DiagReport result = null;
             Ctx.RunInBackground(busy, () => { result = work(progress, ct); }, () =>
             {
-                running = false;
-                Put(new ShownResult { Key = title, Label = char.ToUpper(title[0]) + title.Substring(1), Title = title, Report = result,
-                    Progress = (result.Cancelled ? "Stopped early. " : "") + "Finished " + result.Started.ToString("t") + ", took " + EventAnalyzer.Duration(result.Took) + "." });
+                if (ct.IsCancellationRequested) result.Cancelled = true;
+                EndTest();
+                Show(result, title);
+                BackToResult();
             }, ex =>
             {
-                running = false;
-                progressText.Text = "";
-                UpdateButtons();
+                EndTest();
+                Select(null);
+                ShowFeedback("The check couldn’t finish. Please try again.");
                 Ctx.SetStatus("The " + title + " failed: " + ex.Message, true);
             });
         }
 
-        void Stop() { if (cts != null) cts.Cancel(); progressText.Text = "Stopping…"; }
-
-        void Copy()
+        void EndTest()
         {
-            if (report == null) return;
-            Ui.CopyText(report.Text("Tweak Bench " + Release.Version + " " + reportTitle));
-            Ctx.SetStatus("The report was copied.", false);
+            running = false;
+            cts.Dispose();
+            cts = null;
+        }
+
+        void Stop()
+        {
+            if (cts == null) return;
+            cts.Cancel();
+            progressText.Text = "Stopping…";
+            UpdateButtons();
         }
 
         /// <summary>Shows a finished report (also used by the screenshot renderer with a sample report).</summary>
         public void Show(DiagReport r, string key = "network check")
         {
-            Put(new ShownResult { Key = key, Label = char.ToUpper(key[0]) + key.Substring(1), Title = key, Report = r, Progress = "" });
+            string label = char.ToUpper(key[0]) + key.Substring(1);
+            string stamp = r.Started == default(DateTime) ? "" : "   ·   " + r.Started.Add(r.Took).ToString("g");
+            Put(new ShownResult { Key = key, Label = label, Title = key, Report = r, Progress = label + stamp });
         }
 
         /// <summary>Keeps a result (replacing the previous one of its kind) and shows it.</summary>
@@ -257,9 +304,6 @@ namespace TweakBench.App
             report = s == null ? null : s.Report;
             reportTitle = s == null ? "network check" : s.Title;
             if (copyButton == null) return;   // not built yet: Build renders it
-            progressText.Text = s == null ? "" : s.Progress ?? "";
-            chartHost.Children.Clear();
-            if (s != null && s.Charts != null) s.Charts();
             ShowTabs();
             UpdateButtons();
             Render();
@@ -276,7 +320,7 @@ namespace TweakBench.App
         void ShowTabs()
         {
             tabHost.Children.Clear();
-            SetLabel(reportButton, current != null && current.Key == "drop report" ? "Hide drop report" : "Show drop report");
+            SetLabel(reportButton, current != null && current.Key == "drop report" ? "Refresh drop report" : "Show drop report");
             if (shown.Count == 0) return;
             var row = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
             if (shown.Count > 1 || current == null)
@@ -288,7 +332,7 @@ namespace TweakBench.App
                 foreach (var s in shown)
                 {
                     var item = s;
-                    var b = Ui.Button(current == null ? "Show " + Short(s) : s.Label, () => Select(item), s == current ? "Primary" : "Ghost", s == current ? "Shown below" : "Show the " + s.Title + " again");
+                    var b = Ui.Button(current == null ? "Show " + Short(s) : s.Label, () => { Select(item); BackToResult(); }, s == current ? "Primary" : "Ghost", s == current ? "Shown below" : "Show the " + s.Title + " again");
                     b.Margin = new Thickness(0, 0, 6, 4);
                     row.Children.Add(b);
                 }
@@ -309,23 +353,6 @@ namespace TweakBench.App
             var panel = b == null ? null : b.Content as StackPanel;
             var t = panel == null ? null : panel.Children.OfType<TextBlock>().LastOrDefault();
             if (t != null) t.Text = text;
-        }
-
-        void Render()
-        {
-            results.Children.Clear();
-            chartHost.Margin = new Thickness(0, 10, 0, 0);
-            if (report == null)
-            {
-                if (shown.Count > 0) return;   // hidden: the buttons above bring it back
-                results.Children.Add(Ui.Note(Ctx.IsDemo ? "The network check does not run in the demo." : "No check has run yet. For the most useful result, run it while the problem is happening, or turn on the drop monitor and look at its report later.", "Info"));
-                return;
-            }
-            DiagnosticsPage.RenderChecks(results, report);
-            var fixes = Guides(report, current != null && current.Key == "network check");
-            if (fixes != null) results.Children.Insert(Math.Min(1, results.Children.Count), fixes);
-            // The drop report's charts go right under its headline, like the fixes do for a check.
-            if (chartHost.Children.Count > 0) results.Children.Insert(Math.Min(1, results.Children.Count), chartHost);
         }
 
         // ------------------------------------------------------------------ guided fixes
@@ -411,24 +438,48 @@ namespace TweakBench.App
         void OnToggle()
         {
             bool want = monitorBox.IsChecked == true;
+            bool previous = Ctx.Settings.NetworkMonitor;
+            if (syncing || Ctx.UpdatePending || Ctx.IsDemo || !string.IsNullOrEmpty(Ctx.Engine.WrongUserReason) || !LensCleanup.SameSessionUser())
+            {
+                monitorBox.IsChecked = previous;
+                Ctx.SetStatus("Change monitoring from the signed-in account after other work finishes.", true);
+                return;
+            }
             Ctx.Settings.NetworkMonitor = want;
-            Ctx.SaveSettings();
+            string saveError = null;
+            try { Ctx.Settings.Save(); }
+            catch (Exception ex)
+            {
+                saveError = "The monitor preference could not be saved. " + ex.Message;
+                if (want)
+                {
+                    monitorBox.IsChecked = Ctx.Settings.NetworkMonitor = previous;
+                    Ctx.SetStatus(saveError, true);
+                    return;
+                }
+            }
             syncing = true;
             UpdateButtons();
-            monitorText.Text = want ? "Starting the monitor…" : "Stopping the monitor…";
+            monitoring.Text = monitorText.Text = want ? "Starting the monitor…" : "Stopping the monitor…";
             string exe = AppExePath;
-            Task.Run(() =>
+            string error = "";
+            Ctx.RunInBackground("Changing network monitoring", () =>
             {
-                string error;
-                bool ok = NetMonitorControl.Sync(want, exe, Release.Version, out error);
-                Ctx.OnUi(() =>
-                {
-                    syncing = false;
-                    UpdateButtons();
-                    if (!ok && error.Length > 0) Ctx.SetStatus("Network monitor: " + error, true);
-                    else Ctx.SetStatus(want ? "The network monitor is running. It also starts when you sign in." : "The network monitor was stopped and removed from sign-in.", false);
-                    RefreshMonitor();
-                });
+                if (!NetMonitorControl.Sync(want, exe, Release.Version, out error) && string.IsNullOrEmpty(error))
+                    error = "Windows couldn’t confirm the monitor change.";
+            }, () =>
+            {
+                syncing = false;
+                UpdateButtons();
+                if (saveError != null || !string.IsNullOrEmpty(error)) Ctx.SetStatus((saveError + " " + error).Trim(), true);
+                else Ctx.SetStatus(want ? "Monitoring is enabled. It also starts when you sign in." : "The monitor stopped and won’t start when you sign in.", false);
+                RefreshMonitor();
+            }, ex =>
+            {
+                syncing = false;
+                UpdateButtons();
+                Ctx.SetStatus("The monitor change failed. " + ex.Message, true);
+                RefreshMonitor();
             });
         }
 
@@ -436,11 +487,18 @@ namespace TweakBench.App
         {
             if (refreshing || syncing) return;
             refreshing = true;
+            bool requested = Ctx.Settings.NetworkMonitor;
             Task.Run(() =>
             {
                 bool on = NetMonitorControl.IsRunning();
                 var st = on ? NetMonitorStatus.Read() : null;
-                Ctx.OnUi(() => { refreshing = false; ShowMonitorState(st, on); });
+                Ctx.OnUi(() =>
+                {
+                    refreshing = false;
+                    if (syncing) return;
+                    if (requested != Ctx.Settings.NetworkMonitor) { RefreshMonitor(); return; }
+                    ShowMonitorState(st, on);
+                });
             });
         }
 
@@ -448,20 +506,30 @@ namespace TweakBench.App
         {
             if (!on)
             {
+                monitoring.Text = Ctx.Settings.NetworkMonitor ? "Monitoring is paused. Open to check the settings." : "Monitoring is off. You can watch for interruptions and see when they happen.";
                 pillHost.Child = ToolsUi.StatusPill("Off", "muted");
                 monitorText.Text = Ctx.Settings.NetworkMonitor ? "Turned on, but not running. It starts again when you sign in, or switch it off and on." : "Not monitoring.";
                 return;
             }
+            if (!Ctx.Settings.NetworkMonitor && !Ctx.IsDemo)
+            {
+                pillHost.Child = ToolsUi.StatusPill("Still on", "warn");
+                monitoring.Text = monitorText.Text = "Monitoring is still running. Turn the switch on and off again to retry.";
+                return;
+            }
             if (st == null || (DateTime.Now - st.Updated).TotalSeconds > 30)
             {
+                monitoring.Text = "Monitoring is on. Waiting for a reading…";
                 pillHost.Child = ToolsUi.StatusPill("Running", "info");
                 monitorText.Text = "Monitoring. Waiting for the first results…";
                 return;
             }
             string kind = st.State == "online" ? "good" : st.State == "slow" || st.State == "dns" ? "warn" : st.State == "starting" ? "info" : "bad";
-            pillHost.Child = ToolsUi.StatusPill(st.State == "online" ? "Online" : st.State == "slow" ? "Slow" : st.State == "dns" ? "DNS failing" : st.State == "starting" ? "Starting" : "Down", kind);
-            string since = st.CountFromText.Length > 0 ? " since you started fresh" : " today";
-            monitorText.Text = st.Line() + " · " + (st.DropsToday == 0 ? "no drops" : st.DropsToday == 1 ? "1 drop" : st.DropsToday + " drops") + since;
+            pillHost.Child = ToolsUi.StatusPill(st.State == "online" ? "Online" : st.State == "slow" ? "Slow" : st.State == "dns" ? "Website lookup failed" : st.State == "starting" ? "Starting" : "Down", kind);
+            string since = !string.IsNullOrEmpty(st.CountFromText) ? " since you started fresh" : " today";
+            string count = st.DropsToday == 0 ? "No interruptions recorded" : st.DropsToday == 1 ? "1 interruption recorded" : st.DropsToday + " interruptions recorded";
+            monitoring.Text = "Monitoring is on. " + count + since + ".";
+            monitorText.Text = count + since + ".";
         }
 
         static NetMonitorStatus DemoStatus()
@@ -471,18 +539,19 @@ namespace TweakBench.App
 
         void ShowMonitorReport()
         {
-            if (current != null && current.Key == "drop report") { HideCurrent(); return; }
             LoadMonitorReport();
         }
 
         /// <summary>Reads the logs and shows the drop report, counting from the latest fresh start unless earlier drops are shown.</summary>
         void LoadMonitorReport()
         {
+            if (loading || running) return;
+            string range = rangeBox.Text.ToLowerInvariant();
             int days = ReportDays[Math.Max(0, rangeBox.SelectedIndex)];
             DateTime now = DateTime.Now, from = now.AddDays(-days);
             if (Ctx.IsDemo)
             {
-                var demoDrops = NetMonitorReport.SampleDrops(now);
+                var demoDrops = NetMonitorReport.SampleDrops(now).Where(d => d.Start >= from).ToList();
                 var demoMinutes = DemoMinutes(now);
                 ShowReport(DemoReport(demoDrops, demoMinutes, from, now), demoDrops, demoMinutes, from, now, DemoMarks(now));
                 return;
@@ -493,28 +562,38 @@ namespace TweakBench.App
             List<NetMark> marks = null;
             DateTime start = from;
             bool earlier = showEarlier;
-            Task.Run(() =>
+            loading = true;
+            progressText.Text = "Looking for recorded interruptions…";
+            UpdateButtons();
+            Render();
+            BackToResult();
+            Ctx.RunInBackground("Reading connection history", () =>
             {
-                try
-                {
-                    marks = NetMarks.Read();
-                    result = NetFresh.Report(NetMonitorLog.ReadDrops(from), NetMonitorLog.ReadMinutes(from), marks, NetCompare.FromLogs(now), from, now, earlier, out drops, out minutes, out start);
-                }
-                catch (Exception ex) { Ctx.SetStatus("The drop report could not be read: " + ex.Message, true); return; }
-                Ctx.OnUi(() =>
-                {
-                    string range = rangeBox.Text.ToLowerInvariant();
-                    string fresh = start > from ? ", since you started fresh " + NetFresh.When(start) : "";
-                    Put(new ShownResult { Key = "drop report", Label = "Drop report", Title = "drop report (" + range + fresh + ")", Report = result, Progress = "Drop report for the " + range + fresh + ".",
-                        Charts = () => ShowCharts(drops, minutes, start, now, marks) });
-                });
+                marks = NetMarks.Read();
+                result = NetFresh.Report(NetMonitorLog.ReadDrops(from), NetMonitorLog.ReadMinutes(from), marks, NetCompare.FromLogs(now), from, now, earlier, out drops, out minutes, out start);
+            }, () =>
+            {
+                loading = false;
+                string fresh = start > from ? ", since you started fresh " + NetFresh.When(start) : "";
+                result.Network = NetworkSummary.History(drops, minutes);
+                Put(new ShownResult { Key = "drop report", Label = "Drop report", Title = "drop report (" + range + fresh + ")", Report = result,
+                    Progress = "Connection history   ·   " + start.ToString("g") + " – " + now.ToString("g"),
+                    Charts = () => ShowCharts(drops, minutes, start, now, marks) });
+            }, ex =>
+            {
+                loading = false;
+                Select(null);
+                ShowFeedback("We couldn’t read the connection history. Please try again.");
+                Ctx.SetStatus("The drop report could not be read: " + ex.Message, true);
             });
         }
 
         /// <summary>Shows a drop report with its activity charts (also used by the screenshot renderer with sample data).</summary>
         public void ShowReport(DiagReport r, List<NetDrop> drops, List<NetMinute> minutes, DateTime from, DateTime to, List<NetMark> marks = null)
         {
-            Put(new ShownResult { Key = "drop report", Label = "Drop report", Title = "drop report", Report = r, Progress = "", Charts = () => ShowCharts(drops, minutes, from, to, marks) });
+            r.Network = NetworkSummary.History(drops, minutes);
+            Put(new ShownResult { Key = "drop report", Label = "Drop report", Title = "drop report", Report = r,
+                Progress = "Connection history   ·   " + from.ToString("g") + " – " + to.ToString("g"), Charts = () => ShowCharts(drops, minutes, from, to, marks) });
         }
 
         public static List<NetMinute> DemoMinutes(DateTime now)
@@ -642,7 +721,7 @@ namespace TweakBench.App
             intro.Margin = new Thickness(0, 4, 0, 6);
             markPanel.Children.Add(intro);
             bool wasFresh = freshBox != null && freshBox.IsChecked == true;
-            freshBox = new CheckBox { Content = "Start fresh from this time: the drop report and drop counts leave out what happened before it (nothing is deleted; what changed is optional)", IsChecked = wasFresh, Margin = new Thickness(0, 0, 0, 6) };
+            freshBox = new CheckBox { Content = "Start counting from this time. Earlier records will stay on this PC.", IsChecked = wasFresh, Margin = new Thickness(0, 0, 0, 6) };
             Border whatFrame, whenFrame;
             var what = Input("", 280, out whatFrame);
             what.ToolTip = "What changed, for example \"Turned on IP passthrough\"";
@@ -670,7 +749,7 @@ namespace TweakBench.App
             var saveButton = Ui.Button("Save", save, "Primary");
             saveButton.VerticalAlignment = VerticalAlignment.Bottom;
             markPanel.Children.Add(freshBox);
-            markPanel.Children.Add(Ui.Row(8, Labelled("What changed", whatFrame), Labelled("When", whenFrame), saveButton));
+            markPanel.Children.Add(Actions(Labelled("What changed", whatFrame), Labelled("When", whenFrame), saveButton));
             if (wasFresh) what.Focus();
 
             var marks = NetMarks.Read();

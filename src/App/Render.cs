@@ -187,12 +187,15 @@ namespace TweakBench.App
             {
                 window.Navigate("network-health");
                 window.Pages.OfType<NetworkHealthPage>().First().Show(TweakBench.Tools.NetworkCheck.Sample(DateTime.Now));
-                win.Height = 2200;
+                win.Height = Height;
                 Settle(win);
                 shot("34-network-health");
+                var networkPage = window.Pages.OfType<NetworkHealthPage>().First();
+                networkPage.ExpandReportForScreenshot = true;
+                win.Height = 2200;
                 var demoDrops = TweakBench.Tools.NetMonitorReport.SampleDrops(DateTime.Now);
                 var demoMinutes = NetworkHealthPage.DemoMinutes(DateTime.Now);
-                window.Pages.OfType<NetworkHealthPage>().First().ShowReport(NetworkHealthPage.DemoReport(demoDrops, demoMinutes, DateTime.Now.AddDays(-7), DateTime.Now), demoDrops, demoMinutes, DateTime.Now.AddHours(-2), DateTime.Now, NetworkHealthPage.DemoMarks(DateTime.Now));
+                window.Pages.OfType<NetworkHealthPage>().First().ShowReport(NetworkHealthPage.DemoReport(demoDrops, demoMinutes, DateTime.Now.AddDays(-7), DateTime.Now), demoDrops, demoMinutes, DateTime.Now.AddDays(-7), DateTime.Now, NetworkHealthPage.DemoMarks(DateTime.Now));
                 Settle(win);
                 shot("35-network-drops");
                 // The report under the charts (before and after, blips) runs past the tallest window: shoot the next screenful too.
@@ -207,6 +210,7 @@ namespace TweakBench.App
                 window.Pages.OfType<NetworkHealthPage>().First().Show(TweakBench.Tools.BloatTest.Report(TweakBench.Tools.BloatTest.Sample(), DateTime.Now.AddMinutes(-1), TimeSpan.FromSeconds(27)), "bufferbloat test");
                 Settle(win);
                 shot("37-network-bufferbloat");
+                networkPage.ExpandReportForScreenshot = false;
                 win.Height = Height;
                 Settle(win);
             });

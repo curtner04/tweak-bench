@@ -83,6 +83,7 @@ namespace TweakBench.Tests
             ReportFile(t);
             Alternatives(t);
             ScopedOff(t);
+            ScopedAccountHistory(t);
             HalfUndo(t);
             UserPolicy(t);
             Cleaning(t);
@@ -302,6 +303,60 @@ namespace TweakBench.Tests
             t.Equal(0, rig2.Pass("user", rig2.Profile("test.pair")), "partly on becomes on");
             t.Equal(0, rig2.Pass("user", rig2.Profile("-test.pair")), "and off");
             t.Equal(TweakState.Off, rig2.Engine().Status(pair).State, "completely");
+        }
+
+        static void ScopedAccountHistory(T t)
+        {
+            var mixed = Mixed();
+            foreach (bool legacy in new[] { false, true })
+            {
+                var rig = new Rig(t, new MemorySystem(), mixed);
+                rig.Sys.Seed(Hive.User, TestKit.Key, "U", RegKind.Dword, 7u);
+                rig.Sys.Seed(Hive.Machine, MachineKey, "M", RegKind.Dword, 8u);
+                var first = rig.Engine();
+                string sid = rig.Sys.UserSid;
+                var source = TestKit.On(first, mixed).Batch;
+                if (legacy) { source.UserSid = null; first.History.Save(); }
+                else rig.Sys.UserSid = "S-1-5-21-101-202-303-1002";
+                string off = rig.Profile("-test.mixed");
+                string before = File.ReadAllText(rig.HistoryFile);
+                t.Equal(ProfileApply.SomeFailed, rig.Pass("user", off, "--dry-run"), "dry run predicts an unverified personal restore");
+                t.Equal("failed", rig.Result(mixed.Id), "dry run explains the blocked row");
+                t.Equal(ProfileApply.SomeFailed, rig.Pass("user", off), "no unattended override for unverified history");
+                t.Check(!rig.Output.Contains(sid) && !rig.Output.Contains(rig.Sys.UserSid), "profile reports omit both account IDs");
+                t.Equal(0, rig.Writes.Count, "refused user pass makes no writes");
+                t.Check(!TestKit.Off(rig.Engine(), mixed).Items.Single().Ok, "full Off refuses a mixed restore before touching either half");
+                t.Equal(0, rig.Writes.Count, "blocked mixed restore avoids partial changes");
+                t.Equal(before, File.ReadAllText(rig.HistoryFile), "blocked restores keep original history");
+                t.Equal(0, rig.Pass("machine", off), "same-PC machine pass can use the machine half");
+                t.Equal(8u, TestKit.Dword(rig.Sys, "M", Hive.Machine, MachineKey).Value, "machine-only restore keeps the saved machine value");
+                t.Equal(1u, TestKit.Dword(rig.Sys, "U").Value, "machine pass never restores the personal value");
+                t.Check(rig.Engine().History.Batches.First().Entries.Single().CanUndo, "machine pass preserves unverified account history");
+                rig.Sys.UserSid = null;
+                t.Equal(ProfileApply.WrongAccount, rig.Pass("user", off), "user pass stops if Windows account ID is unavailable");
+                t.Equal(ProfileApply.WrongAccount, rig.Pass("user", off, "--dry-run"), "dry run checks the account too");
+                if (!legacy)
+                {
+                    rig.Sys.UserSid = sid;
+                    t.Equal(0, rig.Pass("user", off), "original account restores its own scoped values");
+                    t.Equal(7u, TestKit.Dword(rig.Sys, "U").Value, "the personal half survived the machine pass");
+                }
+            }
+
+            // With histories from two accounts, only the right account can consume each set of saved values.
+            var both = new Rig(t, new MemorySystem(), mixed);
+            var on = both.Profile(mixed.Id);
+            string accountA = both.Sys.UserSid;
+            both.Sys.Seed(Hive.User, TestKit.Key, "U", RegKind.Dword, 4u);
+            both.Pass("user", on);
+            both.Sys.UserSid = "S-1-5-21-101-202-303-1002";
+            both.Sys.Seed(Hive.User, TestKit.Key, "U", RegKind.Dword, 6u);
+            both.Pass("user", on);
+            both.Sys.UserSid = accountA;
+            t.Equal(0, both.Pass("user", both.Profile("-test.mixed")), "earlier matching account wins over a newer foreign entry");
+            t.Equal(4u, TestKit.Dword(both.Sys, "U").Value, "original account gets its own prior value");
+            var entries = both.Engine().History.Batches;
+            t.Check(!entries[0].Entries[0].CanUndo && entries[1].Entries[0].CanUndo, "other account's entry remains open");
         }
 
         static void HalfUndo(T t)

@@ -582,6 +582,8 @@ namespace TweakBench.Tools
         /// <summary>Builds this PC's settings for an answer (called on a worker thread).</summary>
         public Func<ShareSnapshot> Snapshot = () => new ShareSnapshot();
         public Action<string> Log = s => { };
+        /// <summary>The background agent rechecks the Windows network profile and local permission before responding.</summary>
+        internal Func<bool> MayRespond = () => true;
         /// <summary>Answer only private, link-local and loopback addresses (off only in tests that need it).</summary>
         public bool LocalOnly = true;
         public int TimeoutMs = 15000;
@@ -655,7 +657,7 @@ namespace TweakBench.Tools
                     IPEndPoint from = new IPEndPoint(IPAddress.Any, 0);
                     byte[] data = udp.Receive(ref from);
                     if (LocalOnly && !ShareNet.IsLocal(from.Address)) continue;
-                    if (!ShareDiscovery.IsQuestion(data)) continue;
+                    if (!ShareDiscovery.IsQuestion(data) || stopping || !MayRespond()) continue;
                     byte[] answer = Encoding.UTF8.GetBytes(Json.Serialize(Here()));
                     udp.Send(answer, answer.Length, from);
                 }
@@ -693,7 +695,7 @@ namespace TweakBench.Tools
                     var ep = (IPEndPoint)client.Client.RemoteEndPoint;
                     IPAddress a = ep.Address.IsIPv4MappedToIPv6 ? ep.Address.MapToIPv4() : ep.Address;
                     remote = a.ToString();
-                    if (LocalOnly && !ShareNet.IsLocal(a)) return;
+                    if ((LocalOnly && !ShareNet.IsLocal(a)) || stopping || !MayRespond()) return;
                     client.ReceiveTimeout = client.SendTimeout = TimeoutMs;
                     using (NetworkStream s = client.GetStream()) Handle(s, remote);
                 }

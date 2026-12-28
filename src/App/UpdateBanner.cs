@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using TweakBench.Core;
+using TweakBench.Notify;
 using TweakBench.Tools;
 
 namespace TweakBench.App
@@ -26,7 +27,7 @@ namespace TweakBench.App
         bool working;
         IDisposable downloadBusy;
 
-        static string WorkFolder { get { return Path.Combine(Path.GetTempPath(), "Tweak Bench update"); } }
+        static string WorkFolder { get { return Path.Combine(Paths.AppFolder, "updates"); } }
         static string ResultFile { get { return Path.Combine(Paths.Logs, "update-result.txt"); } }
         static string InstallLog { get { return Path.Combine(Paths.Logs, "update-install.log"); } }
 
@@ -67,8 +68,10 @@ namespace TweakBench.App
         /// <summary>True when this exe is the installed copy (so the installer replaces this very program).</summary>
         public static bool RunningInstalledCopy()
         {
-            return SelfUpdate.IsInstalledFolder(Path.GetDirectoryName(NotificationPanel.AppExePath), SelfUpdate.InstallLocation());
+            return Scope != UpdateScope.None;
         }
+
+        static UpdateScope Scope { get { return SelfUpdate.InstalledScope(Path.GetDirectoryName(NotificationPanel.AppExePath)); } }
 
         /// <summary>Called once at start: reports how the last update went, then checks for a newer version in the background.</summary>
         public void Start()
@@ -95,8 +98,11 @@ namespace TweakBench.App
             try
             {
                 string file = ResultFile;
-                if (!File.Exists(file)) return;
-                string content = File.ReadAllText(file);
+                if (!File.Exists(file) || (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) return;
+                string content;
+                using (var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var reader = new StreamReader(input))
+                    content = input.Length <= 256 ? reader.ReadToEnd() : "invalid";
                 File.Delete(file);
                 bool failed;
                 string message = SelfUpdate.DescribeResult(content, Release.Version, InstallLog, out failed);
@@ -110,7 +116,8 @@ namespace TweakBench.App
         void Show(UpdateOffer found)
         {
             offer = found;
-            text.Text = "Tweak Bench " + found.Version + " is available. You have " + Release.Version + ".";
+            text.Text = "Tweak Bench " + found.Version + " is available. You have " + Release.Version +
+                ". The download is checked against its GitHub release. Publisher identity is not verified.";
             SetWorking(false);
             Root.Visibility = Visibility.Visible;
         }
@@ -122,9 +129,36 @@ namespace TweakBench.App
             laterButton.IsEnabled = !on;
         }
 
+        string Blocker(UpdateScope expected)
+        {
+            if (ctx.IsBusy || !ctx.Window.IsEnabled || ctx.Window.OwnedWindows.Count != 0)
+                return "Finish any active work and close open dialogs before trying the update again.";
+            if (expected == UpdateScope.Ambiguous)
+                return "Both installation types point to this folder. Check the Tweak Bench installations in Windows Settings before updating.";
+            if (expected == UpdateScope.None || expected != Scope)
+                return "The installation could not be confirmed. Reopen the installed copy of Tweak Bench and try again.";
+            if (!string.IsNullOrEmpty(ctx.Engine.WrongUserReason) || !LensCleanup.SameSessionUser())
+                return "Reopen Tweak Bench as the signed-in Windows user to update. Decline any startup request for administrator rights.";
+
+            // Include enabled controls while their workers are starting. Never quit or restart
+            // any of them on the user's behalf, even if the update subsequently fails.
+            return SelfUpdate.UpdateBlocker(
+                ctx.Settings.NetworkMonitor || NetMonitorControl.IsRunning(),
+                ctx.Settings.ResourceRecorder || ResourceRecorderControl.IsRunning(),
+                ctx.Settings.Sharing || ShareAgentControl.IsRunning(),
+                (ctx.Settings.MoveNotifications && ctx.Settings.NotificationSpot != null) || NotificationHelper.IsRunning(),
+                SelfUpdate.OtherProcessRunning);
+        }
+
         void UpdateNow()
         {
             if (offer == null || working || refuseWhileBusy("updating")) return;
+            UpdateScope scope = Scope;
+            string block = Blocker(scope);
+            if (block != null) { Failed(block); return; }
+            if (scope == UpdateScope.AllUsers && !Ui.Confirm(ctx.Window,
+                "Update Tweak Bench for all users? Tweak Bench saves your choices and closes. Windows will ask for administrator approval for the installer.\n\n" +
+                "The installer and its checksum come from the same GitHub release account. This check cannot verify the publisher. Continue only if you trust the source.")) return;
             UpdateOffer target = offer;
             SetWorking(true);
             downloadBusy = ctx.BeginBusy("Checking the update");
@@ -139,78 +173,44 @@ namespace TweakBench.App
                     ctx.OnUi(() => { downloadBusy.Dispose(); Failed("Update canceled. " + ex.Message); });
                     return;
                 }
-                ctx.OnUi(() => Prepare(target, setup));
+                ctx.OnUi(() => Prepare(target, setup, scope));
             });
         }
 
-        void Prepare(UpdateOffer target, string setup)
+        void Prepare(UpdateOffer target, string setup, UpdateScope scope)
         {
             downloadBusy.Dispose();
-            // A long operation may have started while the file was downloading.
-            if (ctx.IsBusy || !ctx.Window.IsEnabled || ctx.Window.OwnedWindows.Count != 0 || !RunningInstalledCopy())
-            {
-                SelfUpdate.TryDelete(setup);
-                Failed("Update canceled. Finish any active work and close open dialogs before trying again.");
-                return;
-            }
-            text.Text = "Verified. Waiting for background recording to finish…";
-            ctx.Window.IsEnabled = false;
-            Task.Run(() =>
-            {
-                if (!NetMonitorControl.Quit(5000) || !ResourceRecorderControl.Quit(5000) || !ShareAgentControl.Quit(5000))
-                    ctx.OnUi(() => RestoreAfterFailure(setup, "A background monitor or sharing is still running. Try again later."));
-                else ctx.OnUi(() => Finish(target, setup));
-            });
-        }
-
-        void RestoreAfterFailure(string setup, string message)
-        {
-            ctx.Window.IsEnabled = true;
-            SelfUpdate.TryDelete(setup);
-            NetworkHealthPage.EnsureOnStart(ctx);
-            ResourcesPage.EnsureOnStart(ctx);
-            SharePage.EnsureOnStart(ctx);
-            Failed(message);
-        }
-
-        void Finish(UpdateOffer target, string setup)
-        {
-            text.Text = "Installing Tweak Bench " + target.Version + ". Tweak Bench closes now and opens again when it is done.";
             try
             {
-                if (ctx.IsBusy) throw new InvalidOperationException("Finish the active task and try again.");
+                // A task may have started during the download. Check before saving, then
+                // again in the handoff after pending edits have reached disk.
+                string block = Blocker(scope);
+                if (block != null) { SelfUpdate.TryDelete(setup); Failed(block); return; }
+                text.Text = "Verified. Tweak Bench will close and reopen after the update.";
                 leave(() =>
                 {
+                    string afterSave = Blocker(scope);
+                    if (afterSave != null) throw new InvalidOperationException(afterSave);
                     Directory.CreateDirectory(Paths.Logs);
                     try { File.Delete(ResultFile); } catch (Exception) { }
-                    // Keep the verification logic in memory. Never execute a writable temporary script.
-                    bool allUsers = SelfUpdate.InstalledForAllUsers();
-                    string script = SelfUpdate.BuildScript(Process.GetCurrentProcess().Id, setup, NotificationPanel.AppExePath, target, ResultFile, InstallLog, allUsers);
+                    string script;
+                    using (var self = Process.GetCurrentProcess())
+                        script = SelfUpdate.BuildScript(self.Id, setup, NotificationPanel.AppExePath, target, ResultFile, InstallLog, scope == UpdateScope.AllUsers);
                     string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
                     string args = "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" + script + "\"";
-                    if (allUsers)
-                    {
-                        // Installed for all users: the installer needs administrator rights (one Windows prompt).
-                        try
-                        {
-                            using (Process.Start(new ProcessStartInfo(shell, args)
-                            { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Environment.SystemDirectory })) { }
-                        }
-                        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
-                        {
-                            throw new InvalidOperationException("Tweak Bench is installed for all users, so updating it needs administrator approval, and Windows' prompt was declined.");
-                        }
-                    }
-                    else if (ctx.IsElevated)
+                    // Only the installer can request elevation. The script refuses elevated
+                    // execution in both modes and never runs from a temporary script file.
+                    if (ctx.IsElevated)
                     {
                         string reason;
                         if (!NormalRights.Start(shell, args, out reason))
-                            throw new InvalidOperationException("Reopen with standard rights and retry. " + reason);
+                            throw new InvalidOperationException("Reopen as the signed-in user, decline administrator rights at startup and retry. " + reason);
                     }
                     else
                     {
-                        using (Process.Start(new ProcessStartInfo(shell, args)
-                        { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory })) { }
+                        using (var child = Process.Start(new ProcessStartInfo(shell, args)
+                        { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory }))
+                            if (child == null) throw new InvalidOperationException("Windows did not start the update helper.");
                     }
                     AppLog.Info("Update: closing to install " + target.Version + " silently.");
                 });
@@ -218,7 +218,8 @@ namespace TweakBench.App
             catch (Exception ex)
             {
                 AppLog.Error("Update could not start", ex);
-                RestoreAfterFailure(setup, "The update could not start. " + ex.Message);
+                SelfUpdate.TryDelete(setup);
+                Failed("The update could not start. " + ex.Message);
             }
         }
 

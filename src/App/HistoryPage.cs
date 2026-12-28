@@ -243,6 +243,10 @@ namespace TweakBench.App
                 {
                     right.Children.Add(Ui.Button("Undo", () => UndoEntry(batch, entry), "Small", "Put back the values that were there before this change."));
                 }
+                else if (Ctx.Engine.CanConfirmLegacyUndo(batch, entry))
+                {
+                    right.Children.Add(Ui.Button("Review old Undo…", () => UndoEntry(batch, entry, true), "Small", why));
+                }
                 else
                 {
                     var reason = Ui.Text("Cannot undo here", "Muted", false, 12);
@@ -286,14 +290,18 @@ namespace TweakBench.App
 
         // ------------------------------------------------------------------ undo
 
-        void UndoEntry(HistoryBatch batch, HistoryEntry entry)
+        void UndoEntry(HistoryBatch batch, HistoryEntry entry, bool legacy = false)
         {
-            if (!ReadyForHistory() || !Ui.Confirm(Ctx.Window, "Undo \"" + entry.Title + "\"?\n\nRestoring recorded values can overwrite newer changes. Only values saved in History can be restored.") || !ReadyForHistory()) return;
+            if (!ReadyForHistory()) return;
+            string warning = legacy
+                ? "This older record only has a matching account name. Tweak Bench cannot verify that this Windows account made the change.\n\nContinue only if you recognize the change and know the saved values belong to this account. If unsure, choose No.\n\n"
+                : "";
+            if (!Ui.Confirm(Ctx.Window, warning + "Undo \"" + entry.Title + "\"?\n\nRestoring recorded values can overwrite newer changes. Only values saved in History can be restored.") || !ReadyForHistory()) return;
             Tweak t = Catalog.Find(entry.TweakId);
             ItemResult result = null;
             Ctx.RunInBackground("Undoing a change", () =>
             {
-                result = Ctx.Engine.Undo(batch, entry);
+                result = Ctx.Engine.Undo(batch, entry, legacy);
                 AutoProfile.Update(Ctx.Engine, Ctx.Profiles);
             }, () =>
             {

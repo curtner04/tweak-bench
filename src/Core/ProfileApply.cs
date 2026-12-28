@@ -155,7 +155,8 @@ namespace TweakBench.Core
             ISystem sys = host.System();
             if (o.Scope == ChangeScope.Machine && !sys.IsElevated) { report.Message = "--scope machine needs administrator rights."; return WrongAccount; }
             if (o.Scope == ChangeScope.User && host.IsServiceAccount()) { report.Message = "--scope user must run as the person whose settings change, not as a service account."; return WrongAccount; }
-            if (o.Scope == ChangeScope.User && host.IsOtherAccount()) { report.Message = "This runs as a different Windows account than the one signed in, so it would change the wrong person's settings."; return WrongAccount; }
+            if (o.Scope == ChangeScope.User && host.IsOtherAccount()) { report.Message = "The signed-in Windows account could not be verified. Run the user pass as that person with standard rights."; return WrongAccount; }
+            if (o.Scope == ChangeScope.User && string.IsNullOrWhiteSpace(sys.UserSid)) { report.Message = Engine.AccountUnknown; return WrongAccount; }
 
             using (IDisposable held = host.TakeLock())
             {
@@ -237,8 +238,9 @@ namespace TweakBench.Core
             foreach (Row r in rows.Where(x => x.Result == null).ToList())
             {
                 if (Satisfied(r, rows, engine, scope)) { r.Result = "already"; continue; }
-                // The one refusal that is known beforehand. Anything else shows only when it is tried.
-                bool refused = !engine.System.IsElevated && engine.Status(r.Tweak, scope).Changes.Any(c => c.On != r.On && c.Change is RegValue && ((RegValue)c.Change).IsUserPolicy);
+                TweakStatus status = engine.Status(r.Tweak, scope);
+                if (!r.On && status.TurnOffBlocked != null) { r.Result = "failed"; r.Message = status.TurnOffBlocked; continue; }
+                bool refused = !engine.System.IsElevated && status.Changes.Any(c => c.On != r.On && c.Change is RegValue && ((RegValue)c.Change).IsUserPolicy);
                 if (refused) { r.Result = "failed"; r.Message = Reg.UserPolicyReason; continue; }
                 r.Result = "changed";
                 r.Made = true;

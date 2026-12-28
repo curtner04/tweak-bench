@@ -219,6 +219,7 @@ namespace TweakBench.Tools
             var rep = new DiagReport { Started = started, Took = took, Cancelled = r.Cancelled };
             rep.Checks.AddRange(Judge(r));
             if (rep.Checks.Any(c => c.Area == Area && c.Name == "Bufferbloat" && c.Status <= CheckStatus.Warning)) rep.Guides.Add(NetFixes.Sqm(r.DownMbps, r.UpMbps));
+            rep.Network = NetworkSummary.Load(rep, false);
             return rep;
         }
 
@@ -462,6 +463,7 @@ namespace TweakBench.Tools
         {
             var rep = new DiagReport { Started = started, Took = took, Cancelled = r.Cancelled };
             rep.Checks.AddRange(Judge(r));
+            rep.Network = NetworkSummary.Load(rep, true);
             return rep;
         }
     }

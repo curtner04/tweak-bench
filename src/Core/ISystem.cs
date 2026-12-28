@@ -53,6 +53,8 @@ namespace TweakBench.Core
     public interface ISystem
     {
         bool IsElevated { get; }
+        /// <summary>SID of the account whose HKCU this process uses. Null when it cannot be identified.</summary>
+        string UserSid { get; }
         /// <summary>Windows build number, for example 26100.</summary>
         int Build { get; }
         /// <summary>EditionID, for example "Professional", "Core" (Home), "Enterprise".</summary>

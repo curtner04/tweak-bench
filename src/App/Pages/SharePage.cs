@@ -31,8 +31,9 @@ namespace TweakBench.App
         readonly StackPanel foundPanel = new StackPanel();
         readonly StackPanel comparePanel = new StackPanel();
         TextBlock searchText;
-        Button searchButton;
-        bool suppress, syncing, searching, checkingThisPc;
+        Button searchButton, pairButton;
+        bool suppress, syncing, searching;
+        int refreshId;
 
         List<ShareFound> found = new List<ShareFound>();
         List<SharePeer> peers = new List<SharePeer>();
@@ -58,7 +59,7 @@ namespace TweakBench.App
         public static void EnsureOnStart(UiContext ctx)
         {
             if (ctx.IsDemo || !ctx.Settings.Sharing) return;
-            Task.Run(() =>
+            ctx.RunInBackground("Checking sharing", () =>
             {
                 string error;
                 if (!ShareAgentControl.Sync(true, NotificationPanel.AppExePath, Release.Version, out error) && error.Length > 0) ctx.SetStatus("Sharing: " + error, true);
@@ -77,7 +78,7 @@ namespace TweakBench.App
         {
             folder = SharePaths.Folder;
             var root = new StackPanel();
-            root.Children.Add(ToolsUi.Intro("Tweak Bench on your other PCs can show which settings they have, so you can copy the ones you want to this PC. You pick yes or no for each setting, then review the changes as usual. PCs are paired once with a code, so nothing else on the network can read them, and a PC only ever reads: another PC can never change this one. Export / import configuration (in the ⋯ menu) still works for PCs that are not on the same network."));
+            root.Children.Add(ToolsUi.Intro("Compare settings with a PC you trust and review the changes you want to copy here. Other PCs cannot apply settings remotely. Use only trusted Private or Domain networks with Windows Firewall on. For an offline transfer, use Export / import configuration in the ⋯ menu."));
 
             // This PC: share or not, and pairing.
             shareBox = new CheckBox { Content = Ui.Text("Let my paired PCs see this PC's settings", "Text", true, 14), ToolTip = "Runs a small background service (Tweak Bench.exe --share-agent, normal rights, starts when you sign in) that answers paired PCs on this network." };
@@ -85,17 +86,19 @@ namespace TweakBench.App
             shareBox.Checked += (s, e) => { if (!suppress) OnToggle(); };
             shareBox.Unchecked += (s, e) => { if (!suppress) OnToggle(); };
             shareText = Ui.Para("", "Muted", 12.5);
-            var pairButton = Ui.IconButton("\uE71B", "Pair a new PC…", PairNew, "Primary", "Show a code to type on your other PC");
-            root.Children.Add(ToolsUi.GroupCard("This PC", "Other PCs can only read this PC's settings, and only after you pair them here.", new UIElement[] { shareBox, shareText, shareNotes, Ui.Row(10, pairButton) }));
+            pairButton = Ui.IconButton("\uE71B", "Pair a new PC…", PairNew, "Primary", "Show a code to type on your other PC after turning on sharing");
+            pairButton.IsEnabled = shareBox.IsEnabled = false;
+            var check = Ui.Button("Check status", RefreshThisPc, "Ghost");
+            root.Children.Add(ToolsUi.GroupCard("This PC", "When sharing is on, nearby PCs can discover your PC name, sharing ID, app version and whether you are pairing. Only paired PCs can read your settings.", new UIElement[] { shareBox, shareText, shareNotes, Ui.Row(10, pairButton, check) }));
 
             // Paired PCs.
             root.Children.Add(ToolsUi.GroupCard("Paired PCs", "Compare settings reads the other PC's settings now. That PC must be on, with sharing turned on.", new UIElement[] { pairedPanel }));
 
             // On this network.
-            searchButton = Ui.IconButton(Icons.Refresh, "Search again", Search, "Ghost", "Ask the network which PCs run Tweak Bench with sharing on");
+            searchButton = Ui.IconButton(Icons.Refresh, "Search network", Search, "Ghost", "Ask the network which PCs run Tweak Bench with sharing on");
             var byAddress = Ui.Button("Connect by address…", ConnectByAddress, "Link", "Pair with a PC that does not show up in the search (some routers and mesh systems block the search)");
             searchText = Ui.Para("", "Muted", 12.5);
-            root.Children.Add(ToolsUi.GroupCard("On this network", "PCs with Tweak Bench sharing turned on. Pair with one to see its settings.", new UIElement[] { Ui.Row(10, searchButton, byAddress), searchText, foundPanel }));
+            root.Children.Add(ToolsUi.GroupCard("On this network", "Search sends a local broadcast to find PCs with sharing on. You can also connect by address without broadcasting.", new UIElement[] { Ui.Row(10, searchButton, byAddress), searchText, foundPanel }));
 
             root.Children.Add(comparePanel);
 
@@ -106,76 +109,89 @@ namespace TweakBench.App
         public override void Shown()
         {
             if (Ctx.IsDemo) return;
+            if (DateTime.Now - searchedAt > TimeSpan.FromSeconds(30))
+            {
+                found.Clear();
+                foundPanel.Children.Clear();
+                if (!searching) searchText.Text = "";
+            }
             RefreshThisPc();
             RenderPaired();
-            if (DateTime.Now - searchedAt > TimeSpan.FromSeconds(30)) Search();
         }
 
         // ------------------------------------------------------------------ this PC
 
         void RefreshThisPc()
         {
-            if (checkingThisPc || syncing) return;
-            checkingThisPc = true;
-            bool on = Ctx.Settings.Sharing;
+            if (Ctx.IsDemo || syncing) return;
+            int id = ++refreshId;
+            bool want = Ctx.Settings.Sharing;
+            string exe = NotificationPanel.AppExePath;
             ISystem sys = Ctx.System;
             Task.Run(() =>
             {
-                bool running = false, fw = true;
-                ShareAgentStatus st = null;
-                List<string> pub = new List<string>();
-                try
+                string command = ShareAgentControl.StartupCommand();
+                bool on = SharePolicy.OptedIn(want, command, exe) && SharePolicy.SavedConsent(exe);
+                bool running = ShareAgentControl.IsRunning();
+                ShareAgentStatus st = ShareAgentStatus.Read();
+                string pause = on ? SharePolicy.BlockReason() : null;
+                Ctx.OnUi(() =>
                 {
-                    running = ShareAgentControl.IsRunning();
-                    st = ShareAgentStatus.Read();
-                    if (on) { fw = ShareFirewall.Exists(sys); pub = ShareFirewall.PublicNetworks(sys); }
-                }
-                catch (Exception) { }
-                Ctx.OnUi(() => { checkingThisPc = false; RenderThisPc(Ctx.Settings.Sharing, running, st, fw, pub); });
+                    if (id == refreshId && !syncing) RenderThisPc(on, running, st, pause, command != null);
+                });
+                bool needsFirewallAction = on ? !ShareFirewall.Exists(sys) : ShareFirewall.Any(sys);
+                if (needsFirewallAction) Ctx.OnUi(() =>
+                {
+                    if (id == refreshId && !syncing) ShowFirewallAction(on);
+                });
             });
         }
 
-        void RenderThisPc(bool on, bool running, ShareAgentStatus st, bool firewallOk, List<string> publicNetworks)
+        void RenderThisPc(bool on, bool running, ShareAgentStatus st, string pause, bool registered)
         {
             suppress = true;
             shareBox.IsChecked = on;
             suppress = false;
-            shareBox.IsEnabled = !syncing;
+            shareBox.IsEnabled = !syncing && !Ctx.IsDemo;
+            pairButton.IsEnabled = on && !syncing && !Ctx.IsDemo && pause == null && running && st != null
+                && st.State == "listening" && st.Current(NotificationPanel.AppExePath, Release.Version, DateTime.Now);
             shareNotes.Children.Clear();
             if (!on)
             {
-                shareText.Text = "Off. Other PCs cannot see this PC's settings. You can still copy settings from PCs that share theirs.";
+                shareText.Text = running ? "A sharing service is still running. Stop it before starting a new one."
+                    : Ctx.Settings.Sharing ? "Sharing needs confirmation on this PC. Turn on the switch to use this copy of Tweak Bench."
+                    : "Off. You can still read settings from PCs that share theirs.";
+                if (running) shareBox.IsEnabled = false;
+                if (running || registered || Ctx.Settings.Sharing)
+                    shareNotes.Children.Add(Ui.Button("Stop sharing and remove sign-in", () => ChangeSharing(false), "Ghost"));
                 return;
             }
-            if (running && st != null && st.State == "listening")
+            if (pause != null)
             {
-                string last = st.LastAskedBy.Length > 0 && st.LastAsked != DateTime.MinValue ? " Last read by " + st.LastAskedBy + " " + When(st.LastAsked) + "." : "";
-                shareText.Text = "On. Paired PCs can see this PC's settings whenever it is on and you are signed in." + last;
+                shareText.Text = "Sharing is enabled. " + pause;
+                shareNotes.Children.Add(Ui.Button("Open network settings", () => OpenSettings("ms-settings:network-status"), "Ghost"));
             }
-            else if (running) shareText.Text = "On, but not reachable yet. " + (st != null && st.LastError.Length > 0 ? st.LastError : "Starting…");
-            else shareText.Text = "On, but the sharing service is not running. Turn the switch off and on again to start it.";
+            else if (running && st != null && st.State == "listening" && (Ctx.IsDemo || st.Current(NotificationPanel.AppExePath, Release.Version, DateTime.Now)))
+            {
+                string last = !string.IsNullOrEmpty(st.LastAskedBy) && st.LastAsked != DateTime.MinValue ? " Last read by " + st.LastAskedBy + " " + When(st.LastAsked) + "." : "";
+                shareText.Text = "On. Listening for paired PCs on trusted networks while you are signed in." + last;
+            }
+            else if (running) shareText.Text = "Sharing is enabled. " + (st != null && st.Current(NotificationPanel.AppExePath, Release.Version, DateTime.Now)
+                && !string.IsNullOrEmpty(st.LastError) ? st.LastError : "Waiting for the service to confirm status. Check again shortly.");
+            else shareText.Text = "Sharing is enabled. Check status in a few seconds. If the service still hasn't started, turn the switch off and on again.";
+        }
 
-            if (!firewallOk)
-            {
-                var note = Ui.Note(Ctx.IsElevated
-                    ? "Windows Firewall needs a rule so your other PCs can reach this one. The rule only allows Tweak Bench, only from this local network, and only on private networks."
-                    : "Windows Firewall needs a rule so your other PCs can reach this one. Adding it needs administrator rights.", "Warn");
-                Button fix = Ctx.IsElevated
-                    ? Ui.Button("Allow in Windows Firewall", AllowFirewall, "Primary")
-                    : Ui.IconButton(Icons.Shield, "Run as administrator", () => Ctx.RunAsAdmin(), "Ghost", "Reopen Tweak Bench with administrator rights");
-                var box = Ui.Stack(8, note, fix);
-                box.Margin = new Thickness(0, 8, 0, 4);
-                shareNotes.Children.Add(box);
-            }
-            if (publicNetworks != null && publicNetworks.Count > 0)
-            {
-                string names = string.Join(", ", publicNetworks);
-                var note = Ui.Note("Windows treats " + names + " as a public network, where sharing is blocked. If this is your home network, make it private: Settings > Network & internet > " + publicNetworks[0] + " > Network profile type > Private network.", "Warn");
-                var open = Ui.Button("Open network settings", () => OpenSettings("ms-settings:network-status"), "Ghost");
-                var box = Ui.Stack(8, note, open);
-                box.Margin = new Thickness(0, 8, 0, 4);
-                shareNotes.Children.Add(box);
-            }
+        void ShowFirewallAction(bool on)
+        {
+            var note = Ui.Note((on ? "Windows Firewall may need inbound rules for Tweak Bench on your local subnet, Private and Domain networks only."
+                : "Tweak Bench sharing rules are still listed in Windows Firewall. You can remove this copy's rules without turning sharing on.")
+                + (Ctx.IsElevated ? "" : " Changing rules requires administrator rights."), "Warn");
+            Button fix = Ctx.IsElevated
+                ? Ui.Button(on ? "Allow in Windows Firewall" : "Remove firewall rules", () => ChangeFirewall(on), "Ghost")
+                : Ui.IconButton(Icons.Shield, "Run as administrator", () => Ctx.RunAsAdmin(), "Ghost", "Reopen Tweak Bench with administrator rights");
+            var box = Ui.Stack(8, note, fix);
+            box.Margin = new Thickness(0, 8, 0, 4);
+            shareNotes.Children.Add(box);
         }
 
         void OpenSettings(string uri)
@@ -186,65 +202,128 @@ namespace TweakBench.App
 
         void OnToggle()
         {
-            bool want = shareBox.IsChecked == true;
-            Ctx.Settings.Sharing = want;
-            Ctx.SaveSettings();
-            syncing = true;
-            shareBox.IsEnabled = false;
-            shareText.Text = want ? "Turning sharing on…" : "Turning sharing off…";
-            string exe = NotificationPanel.AppExePath;
-            bool elevated = Ctx.IsElevated;
-            ISystem sys = Ctx.System;
-            string dir = folder;
-            Task.Run(() =>
-            {
-                string error, fwError = null;
-                bool ok = ShareAgentControl.Sync(want, exe, Release.Version, out error);
-                try
-                {
-                    if (want && elevated && !ShareFirewall.Exists(sys)) fwError = ShareFirewall.Allow(sys, exe);
-                    if (!want) { PairingWindow.Close(dir); if (elevated) ShareFirewall.Remove(sys); }
-                }
-                catch (Exception ex) { fwError = ex.Message; }
-                Ctx.OnUi(() =>
-                {
-                    syncing = false;
-                    shareBox.IsEnabled = true;
-                    if (!ok && error.Length > 0) Ctx.SetStatus("Sharing: " + error, true);
-                    else if (fwError != null) Ctx.SetStatus("Sharing is on, but " + fwError, true);
-                    else Ctx.SetStatus(want ? "Sharing is on. It also starts when you sign in." : "Sharing is off and removed from sign-in.", false);
-                    RefreshThisPc();
-                });
-            });
+            ChangeSharing(shareBox.IsChecked == true);
         }
 
-        void AllowFirewall()
+        void SetWorking(string text)
         {
-            string exe = NotificationPanel.AppExePath, error = null;
-            ISystem sys = Ctx.System;
-            Ctx.RunInBackground("Adding the firewall rule", () => error = ShareFirewall.Allow(sys, exe), () =>
+            syncing = true;
+            refreshId++;
+            pairButton.IsEnabled = shareBox.IsEnabled = false;
+            shareNotes.Children.Clear();
+            shareText.Text = text;
+        }
+
+        void Finish(string text, bool failed)
+        {
+            syncing = false;
+            Ctx.SetStatus(text, failed);
+            RefreshThisPc();
+        }
+
+        void ChangeSharing(bool want)
+        {
+            if (Ctx.IsDemo || syncing || Ctx.UpdatePending) { RefreshThisPc(); return; }
+            string exe = NotificationPanel.AppExePath;
+            bool admin = Ctx.IsElevated;
+            if (want)
             {
-                if (error != null) Ctx.SetStatus(error, true);
-                else Ctx.SetStatus("Windows Firewall now lets your other PCs on this network reach Tweak Bench here.", false);
-                RefreshThisPc();
-            });
+                if (!string.IsNullOrEmpty(Ctx.Engine.WrongUserReason) || !LensCleanup.SameSessionUser())
+                {
+                    Ctx.SetStatus("Reopen Tweak Bench as the signed-in Windows user to enable sharing.", true);
+                    RefreshThisPc();
+                    return;
+                }
+                if (!Ui.Confirm(Ctx.Window, "Let paired PCs read this PC's settings?\n\nSharing runs in the background, starts when you sign in and continues when you close the window. PCs on the network can discover this PC's name, sharing ID, app version and pairing status.\n\nPaired PCs, including existing pairings, can also see your Windows version, tweak states, which settings Tweak Bench touched and any GPU power limits. They cannot apply changes here.\n\nSharing pauses on public or unverified networks and resumes on trusted Private or Domain networks with Windows Firewall on."
+                    + (admin ? " If needed, Tweak Bench will add local-subnet firewall rules for TCP and UDP port 47630." : "")
+                    + "\n\nTurn sharing on for this copy?\n" + exe, "Turn on sharing"))
+                {
+                    RefreshThisPc();
+                    return;
+                }
+            }
+            string error = "";
+            bool previous = Ctx.Settings.Sharing;
+            Ctx.Settings.Sharing = want;
+            try { Ctx.Settings.Save(); }
+            catch (Exception ex)
+            {
+                error = "Could not save the sharing preference. " + ex.Message;
+                if (want) { Ctx.Settings.Sharing = previous; Finish(error, true); return; }
+                // On disable, still revoke the local sign-in entry and stop the agent.
+            }
+            SetWorking(want ? "Turning sharing on…" : "Turning sharing off…");
+            bool started = false;
+            Ctx.RunInBackground("Changing sharing", () =>
+            {
+                if (!want) PairingWindow.Close(folder);
+                string detail;
+                bool ok = ShareAgentControl.Sync(want, exe, Release.Version, out detail, want);
+                if (!ok) error = (error + " " + detail).Trim();
+                if (want)
+                {
+                    started = ok;
+                    if (!started)
+                    {
+                        if (!ShareAgentControl.Sync(false, exe, Release.Version, out detail)) error += " " + detail;
+                    }
+                    else if (admin && SharePolicy.BlockReason() == null && !ShareFirewall.Exists(Ctx.System))
+                        error = ShareFirewall.Allow(Ctx.System, exe) ?? "";
+                }
+                else if (admin && !ShareFirewall.Remove(Ctx.System, exe))
+                    error = (error + " Check the remaining rules in Windows Firewall.").Trim();
+            }, () =>
+            {
+                if (want && !started)
+                {
+                    Ctx.Settings.Sharing = false;
+                    try { Ctx.Settings.Save(); }
+                    catch (Exception ex) { error += " Could not save the off preference. " + ex.Message; }
+                }
+                if (!string.IsNullOrEmpty(error)) Finish((started ? "Sharing is enabled. " : "") + error, true);
+                else Finish(want ? "Sharing is enabled and starts at sign-in." : "Sharing is off and removed from sign-in.", false);
+            }, ex => Finish("Check the sharing status. " + ex.Message, true));
+        }
+
+        void ChangeFirewall(bool allow)
+        {
+            if (Ctx.IsDemo || !Ctx.IsElevated || syncing || Ctx.UpdatePending) return;
+            string exe = NotificationPanel.AppExePath, error = null;
+            SetWorking("Updating Windows Firewall…");
+            Ctx.RunInBackground("Updating sharing rules", () =>
+            {
+                if (allow)
+                {
+                    SharePolicy.RequireNetwork();
+                    if (!SharePolicy.SavedConsent(exe)) throw new InvalidOperationException("Turn on sharing for this copy first.");
+                    error = ShareFirewall.Allow(Ctx.System, exe);
+                }
+                else if (!ShareFirewall.Remove(Ctx.System, exe)) error = "Check the remaining rules in Windows Firewall.";
+            }, () => Finish(error ?? (allow ? "Added the sharing rules." : "Removed this copy's sharing rules."), error != null),
+                ex => Finish(ex.Message, true));
         }
 
         // ------------------------------------------------------------------ pairing (this PC shows the code)
 
         void PairNew()
         {
-            if (Ctx.IsDemo) return;
-            if (!Ctx.Settings.Sharing)
-            {
-                if (!Ui.Confirm(Ctx.Window, "Pairing lets the other PC read this PC's settings, so sharing will be turned on.\n\nTurn sharing on and show a code?")) return;
-                shareBox.IsChecked = true;   // starts the agent (OnToggle)
-            }
+            if (Ctx.IsDemo || syncing || Ctx.UpdatePending) return;
             PairingState state;
-            try { state = PairingWindow.Open(folder, DateTime.UtcNow); }
+            try { state = NewCode(); }
             catch (Exception ex) { Ctx.SetStatus("Could not make a pairing code: " + ex.Message, true); return; }
             ShowCodeDialog(state);
             RenderPaired();
+        }
+
+        PairingState NewCode()
+        {
+            SharePolicy.RequireNetwork();
+            var status = ShareAgentStatus.Read();
+            if (!Ctx.Settings.Sharing || !SharePolicy.SavedConsent(NotificationPanel.AppExePath)
+                || !ShareAgentControl.IsRunning() || status == null || status.State != "listening"
+                || !status.Current(NotificationPanel.AppExePath, Release.Version, DateTime.Now))
+                throw new InvalidOperationException("Sharing is not ready. Check status and try again once the service is listening.");
+            return PairingWindow.Open(folder, DateTime.UtcNow);
         }
 
         void ShowCodeDialog(PairingState first)
@@ -253,7 +332,7 @@ namespace TweakBench.App
             Window w = DialogHelpers.Create(Ctx, "Pair a new PC", 540, 400);
             var panel = new StackPanel { Margin = new Thickness(24, 22, 24, 20) };
             panel.Children.Add(Ui.Heading("Pair a new PC"));
-            var how = Ui.Para("On your other PC, open Tweak Bench > Other PCs. Find " + Environment.MachineName + " under On this network, press Pair and type this code:");
+            var how = Ui.Para("On your trusted PC, open Other PCs and press Search network. Find " + Environment.MachineName + ", press Pair and type this code. Keep the code private.");
             how.Margin = new Thickness(0, 6, 0, 0);
             panel.Children.Add(how);
             var code = new TextBlock { FontSize = 40, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 6), HorizontalAlignment = HorizontalAlignment.Center, FontFamily = new System.Windows.Media.FontFamily("Consolas") };
@@ -286,7 +365,7 @@ namespace TweakBench.App
             show();
             again.Click += (s, e) =>
             {
-                try { state = PairingWindow.Open(folder, DateTime.UtcNow); done = false; close.Content = "Close"; show(); }
+                try { state = NewCode(); done = false; close.Content = "Close"; show(); }
                 catch (Exception ex) { result.Text = "Could not make a new code: " + ex.Message; }
             };
             var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -313,15 +392,16 @@ namespace TweakBench.App
                 else if (now.Result == "trying") result.Text = "Checking the code…";
             };
             timer.Start();
-            w.Closed += (s, e) => { timer.Stop(); PairingWindow.Close(folder); };
-            w.ShowDialog();
+            try { w.ShowDialog(); }
+            finally { timer.Stop(); PairingWindow.Close(folder); }
         }
 
         // ------------------------------------------------------------------ pairing (the other PC shows the code)
 
         void PairWith(ShareFound f)
         {
-            string code = DialogHelpers.Prompt(Ctx, "Pair with " + f.Name, "On " + f.Name + ", open Tweak Bench > Other PCs and press Pair a new PC. Type the 6-digit code it shows.", "", "Pair");
+            if (Ctx.IsDemo) return;
+            string code = DialogHelpers.Prompt(Ctx, "Pair with " + f.Name, "On " + f.Name + ", open Tweak Bench > Other PCs and press Pair a new PC. Type the 6-digit code it shows. When sharing is on here, that PC can also read your settings.", "", "Pair");
             if (code == null) return;
             DoPair(f.Address, code, f.Name);
         }
@@ -331,7 +411,7 @@ namespace TweakBench.App
             if (Ctx.IsDemo) return;
             string host = DialogHelpers.Prompt(Ctx, "Connect by address", "Type the other PC's name or IP address, for example 192.168.1.20. Sharing must be on there.", "", "Next");
             if (host == null) return;
-            string code = DialogHelpers.Prompt(Ctx, "Pair with " + host, "On " + host + ", open Tweak Bench > Other PCs and press Pair a new PC. Type the 6-digit code it shows.", "", "Pair");
+            string code = DialogHelpers.Prompt(Ctx, "Pair with " + host, "On " + host + ", open Tweak Bench > Other PCs and press Pair a new PC. Type the 6-digit code it shows. When sharing is on here, that PC can also read your settings.", "", "Pair");
             if (code == null) return;
             DoPair(host, code, host);
         }
@@ -339,7 +419,7 @@ namespace TweakBench.App
         void DoPair(string host, string code, string name)
         {
             SharePeer peer = null;
-            Ctx.RunInBackground("Pairing with " + name, () => peer = Client().Pair(host, code, name), () =>
+            Ctx.RunInBackground("Pairing with " + name, () => peer = Client().Pair(SharePolicy.LocalAddress(host), code, name), () =>
             {
                 Ctx.SetStatus("Paired with " + peer.Name + ". Press Compare settings to see its settings.", false);
                 RenderPaired();
@@ -363,16 +443,23 @@ namespace TweakBench.App
             string error = null;
             Task.Run(() =>
             {
-                try { list = Client().Discover(1500); } catch (Exception ex) { error = ex.Message; }
+                try
+                {
+                    SharePolicy.RequireNetwork();
+                    list = Client().Discover(1500).Where(f => SharePolicy.IsLocalPeer(System.Net.IPAddress.Parse(f.Address))).ToList();
+                    SharePolicy.RequireNetwork();
+                }
+                catch (Exception ex) { error = ex.Message; }
                 Ctx.OnUi(() =>
                 {
                     searching = false;
                     searchButton.IsEnabled = true;
                     searchedAt = DateTime.Now;
-                    if (list != null) found = list;
+                    found = error == null ? list : new List<ShareFound>();
                     searchText.Text = error != null ? "The search did not work: " + error : "";
                     RenderPaired();
-                    RenderFound();
+                    if (error == null) RenderFound();
+                    else foundPanel.Children.Clear();
                 });
             });
         }
@@ -413,7 +500,7 @@ namespace TweakBench.App
                 if (searching) return;
                 string text = found.Count > 0
                     ? "No other unpaired PCs answered."
-                    : "No other PCs answered. Turn on sharing in Tweak Bench on the other PC (this same page), then press Search again. If it still does not show, use Connect by address.";
+                    : "No other PCs answered. Turn on sharing on the other PC, then press Search network. If it still does not show, use Connect by address.";
                 foundPanel.Children.Add(Ui.Para(text, "Muted", 12.5));
                 return;
             }
@@ -460,13 +547,20 @@ namespace TweakBench.App
 
         void Unpair(SharePeer peer)
         {
+            if (Ctx.IsDemo) return;
             if (!Ui.Confirm(Ctx.Window, "Unpair " + peer.Name + "?\n\nThe two PCs stop seeing each other's settings. If " + peer.Name + " is on, it forgets this PC too. Nothing else changes.")) return;
             ShareFound live = found.FirstOrDefault(f => f.Id == peer.Id);
             string host = live != null ? live.Address : peer.Address;
             bool told = false;
-            Ctx.RunInBackground("Unpairing " + peer.Name, () => told = Client().Unpair(peer, host), () =>
+            Ctx.RunInBackground("Unpairing " + peer.Name, () =>
             {
-                Ctx.SetStatus("Unpaired " + peer.Name + "." + (told ? "" : " It was not reachable, so it still lists this PC until you unpair there too; it can no longer read anything here."), false);
+                string address = null;
+                try { address = SharePolicy.LocalAddress(host); }
+                catch (Exception) { } // Offline or untrusted network: still forget the pairing locally.
+                told = Client().Unpair(peer, address);
+            }, () =>
+            {
+                Ctx.SetStatus("Unpaired " + peer.Name + "." + (told ? "" : " The other PC did not confirm. Unpair there too."), false);
                 if (comparison != null && comparison.Theirs != null && comparison.Theirs.Id == peer.Id) { comparison = null; comparePanel.Children.Clear(); }
                 RenderPaired();
                 RenderFound();
@@ -477,14 +571,15 @@ namespace TweakBench.App
 
         void Compare(SharePeer peer)
         {
+            if (Ctx.IsDemo) return;
             ShareFound live = found.FirstOrDefault(f => f.Id == peer.Id);
             string host = live != null ? live.Address : peer.Address;
-            if (string.IsNullOrEmpty(host)) { Ui.Info(Ctx.Window, peer.Name + " has no known address yet. Press Search again with sharing on there."); return; }
+            if (string.IsNullOrEmpty(host)) { Ui.Info(Ctx.Window, peer.Name + " has no known address yet. Press Search network with sharing on there."); return; }
             ShareComparison result = null;
             Engine engine = Ctx.Engine;
             Ctx.RunInBackground("Reading settings from " + peer.Name, () =>
             {
-                ShareSnapshot snap = Client().Fetch(peer, host);
+                ShareSnapshot snap = Client().Fetch(peer, SharePolicy.LocalAddress(host));
                 result = ShareCompare.Compare(snap, Catalog.Find, t => engine.Status(t));
             }, () => { ShowComparison(result); RenderPaired(); }, ex =>
             {
@@ -641,7 +736,7 @@ namespace TweakBench.App
 
         void ShowDemo()
         {
-            RenderThisPc(true, true, new ShareAgentStatus { State = "listening", LastAskedBy = "LAPTOP", LastAskedText = NetMonitorLog.Stamp(DateTime.Now.AddMinutes(-12)) }, true, new List<string>());
+            RenderThisPc(true, true, new ShareAgentStatus { State = "listening", LastAskedBy = "LAPTOP", LastAskedText = NetMonitorLog.Stamp(DateTime.Now.AddMinutes(-12)) }, null, true);
             string demoId = "0123456789abcdef0123456789abcdef";
             peers = new List<SharePeer>
             {

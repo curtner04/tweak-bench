@@ -21,6 +21,14 @@
 - The processor test tells "slow from the first seconds" (a power limit) from "slowed down during the test" (heat), and records whether the charger was plugged in and keeping up.
 - **Slowed by firmware** counts slowdowns instead of log lines. Windows writes one line per processor thread, so 120 lines on a 20-thread laptop can be 6 slowdowns.
 
+## 1.25.0 - 2026-12-26
+
+- **Network health** now starts with a short internet check. See what happened and one thing to try, then open Technical details for individual tests, charts and suggestions. A web page can open even when timing checks are blocked. That case now shows a partial result.
+- **Copy summary** leaves out names, addresses, app activity and notes. Copying a full network report asks first. Router status pages and nearby Wi-Fi checks are in Advanced tests and settings, along with separate confirmations for tests that use a lot of data or connections.
+- **History** now distinguishes Windows accounts by ID when restoring personal values. An older record with only a matching account name needs individual review. Batch Undo, turning a tweak off and unattended profiles skip unsafe restores.
+- **Other PCs** now searches only when asked. Sharing checks the local sign-in permission and the app location. It pauses if an active network is public, Windows Firewall is off, or Windows cannot confirm the network and firewall. If you moved the app, confirm sharing again.
+- **Updates** wait for background work and other copies to close. The updater checks the installation scope, file size and checksum again before starting setup. Only an all-user installation requests administrator approval.
+
 ## 1.24.0 - 2026-12-22
 
 - The **Motherboard** page now shows the ports on the back of your PC next to the board, seen from behind. Each USB port shows what is plugged in and the port's top speed. Point at one, tap it or press Tab to compare the two, such as "A 12 Mbps receiver in a 10 Gbps port. That is all it needs."

@@ -36,6 +36,8 @@ namespace TweakBench.Core
         public List<ChangeStatus> Changes = new List<ChangeStatus>();
         /// <summary>History holds the values from before Tweak Bench turned it on, so "off" restores those exactly.</summary>
         public bool HasUndo;
+        /// <summary>Reason that turning off cannot safely use this account's history or fall back to defaults.</summary>
+        public string TurnOffBlocked;
     }
 
     public sealed class PlanItem
@@ -123,6 +125,24 @@ namespace TweakBench.Core
             return string.Equals(batch.Machine, Machine, StringComparison.OrdinalIgnoreCase);
         }
 
+        bool SameAccount(HistoryBatch batch)
+        {
+            return !string.IsNullOrWhiteSpace(System.UserSid) && string.Equals(batch.UserSid, System.UserSid, StringComparison.Ordinal);
+        }
+
+        // A matching name is a hint for assisted recovery only. Renamed and recreated accounts make it unsafe for automatic restores.
+        bool LegacyCandidate(HistoryBatch batch)
+        {
+            return batch.UserSid == null && !string.IsNullOrWhiteSpace(System.UserSid) && !string.IsNullOrWhiteSpace(User)
+                && string.Equals(batch.User, User, StringComparison.OrdinalIgnoreCase);
+        }
+
+        HistoryBatch NewBatch(string label)
+        {
+            return new HistoryBatch { Id = Guid.NewGuid().ToString("N"), TimeUtc = Now(), Label = label, Machine = Machine,
+                MachineId = MachineId, User = User, UserSid = System.UserSid };
+        }
+
         static string Now() { return DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture); }
 
         public static string BuildText(int build) { return build >= 22000 ? "Windows 11" : "Windows build " + build; }
@@ -172,7 +192,11 @@ namespace TweakBench.Core
             else if (on == 0 && off == 0) { st.State = TweakState.Unknown; st.Reason = "Its current state could not be read."; }
             else if (on == 0) st.State = TweakState.Off;
             else st.State = TweakState.Partial;
-            st.HasUndo = History != null && History.LatestOpenOn(t.Id, IsThisPc) != null;
+            if (History != null)
+            {
+                var prior = PriorValues(t, scope, out st.TurnOffBlocked);
+                st.HasUndo = st.TurnOffBlocked == null && prior.Count != 0;
+            }
             return st;
         }
 
@@ -232,7 +256,7 @@ namespace TweakBench.Core
             lock (gate)
             {
                 var result = new BatchResult();
-                var batch = new HistoryBatch { Id = Guid.NewGuid().ToString("N"), TimeUtc = Now(), Label = label ?? "Applied changes", Machine = Machine, MachineId = MachineId, User = User };
+                var batch = NewBatch(label ?? "Applied changes");
                 result.Batch = batch;
                 var consumed = new List<HistoryEntry>();
                 int done = 0;
@@ -279,9 +303,10 @@ namespace TweakBench.Core
 
         static bool ChangesCurrentUser(IEnumerable<Change> changes)
         {
-            foreach (Change c in changes) { var r = c as RegValue; if (r != null && r.Hive == Hive.User) return true; }
-            return false;
+            return changes.Any(c => InScope(c, ChangeScope.User));
         }
+
+        internal const string AccountUnknown = "The Windows account could not be identified. Reopen Tweak Bench under your own account and try again.";
 
         ItemResult Precheck(PlanItem item, ChangeScope scope)
         {
@@ -289,6 +314,7 @@ namespace TweakBench.Core
             List<Change> changes = item.Tweak.Changes.Where(c => InScope(c, scope)).ToList();
             if (st.State == TweakState.Unavailable) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = st.Reason ?? "Not available on this PC." };
             if (!string.IsNullOrEmpty(WrongUserReason) && ChangesCurrentUser(changes)) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = WrongUserReason };
+            if (string.IsNullOrWhiteSpace(System.UserSid) && ChangesCurrentUser(changes)) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = AccountUnknown };
             if (changes.Any(c => c.NeedsAdmin) && !System.IsElevated) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = "Needs administrator rights. Choose \"Run as administrator\" and try again." };
             if (item.TurnOn && st.State == TweakState.On) return new ItemResult { Item = item, Ok = true, Skipped = true, Message = "Already on." };
             if (!item.TurnOn && st.State == TweakState.Off) return new ItemResult { Item = item, Ok = true, Skipped = true, Message = "Already off." };
@@ -333,40 +359,77 @@ namespace TweakBench.Core
 
         bool IsOnNow(Change c) { try { return c.IsOn(System) == true; } catch (Exception) { return false; } }
 
+        sealed class Prior
+        {
+            public HistoryEntry Entry;
+            public List<Snapshot> Parts = new List<Snapshot>();
+            public bool KeepOpen;
+        }
+
+        /// <summary>
+        /// A machine pass may use the machine half of another account's mixed entry. Its personal half stays open for its
+        /// original owner. For a user pass (or the UI) never substitute a different account's values or silently reset them.
+        /// The newest eligible value wins per index, including when different accounts' histories are interleaved.
+        /// </summary>
+        List<Prior> PriorValues(Tweak t, ChangeScope scope, out string blocked)
+        {
+            blocked = null;
+            var result = new List<Prior>();
+            if (History == null) return result;
+            var covered = new HashSet<int>();
+            var unverified = new HashSet<int>();
+            foreach (var pair in History.OpenOnWithBatch(t.Id, IsThisPc))
+            {
+                var prior = new Prior { Entry = pair.Entry };
+                bool own = SameAccount(pair.Batch);
+                foreach (Snapshot s in pair.Entry.Before)
+                {
+                    if (s == null || !Matches(t, s))
+                    {
+                        blocked = "The saved values no longer match this version of the tweak. Review the setting in Windows.";
+                        return result;
+                    }
+                    Change c = t.Changes[s.Index];
+                    if (InScope(c, ChangeScope.User) && !own)
+                    {
+                        prior.KeepOpen = true;
+                        if (InScope(c, scope)) unverified.Add(s.Index);
+                        continue;
+                    }
+                    if (InScope(c, scope) && covered.Add(s.Index)) prior.Parts.Add(s);
+                }
+                if (prior.Parts.Count != 0) result.Add(prior);
+            }
+            if (!unverified.IsSubsetOf(covered))
+                blocked = "The saved values could not be verified for this Windows account. Check the individual Undo option in History or review the setting in Windows.";
+            return result;
+        }
+
         ItemResult TurnOff(PlanItem item, HistoryBatch batch, List<HistoryEntry> consumed, ChangeScope scope)
         {
             ItemResult pre = Precheck(item, scope);
             if (pre != null) return pre;
             Tweak t = item.Tweak;
             var entry = new HistoryEntry { TweakId = t.Id, Title = t.Title, Action = "off" };
+            var open = PriorValues(t, scope, out string blocked);
+            if (blocked != null) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = blocked };
             List<KeyValuePair<int, Change>> changes = Available(t, scope);
             try { entry.Before = CaptureAll(changes); }
             catch (Exception ex) { return new ItemResult { Item = item, Ok = false, Message = "Could not read the current state, so nothing was changed: " + ex.Message }; }
-            // The newest "on" entry holds the values from before. When it covers only one kind of change (a scoped apply), an older open
-            // entry can hold the rest.
-            List<HistoryEntry> open = History == null ? new List<HistoryEntry>() : History.OpenOn(t.Id, IsThisPc);
             try
             {
                 string how;
                 var covered = new HashSet<int>();
-                var used = new List<HistoryEntry>();
-                foreach (HistoryEntry prior in open)
+                foreach (Prior prior in open)
                 {
-                    bool newest = ReferenceEquals(prior, open[0]);
-                    List<Snapshot> parts = prior.Before.Where(s => !covered.Contains(s.Index) && (scope == ChangeScope.All && newest || Matches(t, s) && InScope(t.Changes[s.Index], scope))).ToList();
-                    if (parts.Count == 0 && !(newest && scope == ChangeScope.All)) continue;
-                    List<string> errors = RestoreAll(t, parts);
+                    List<string> errors = RestoreAll(t, prior.Parts);
                     if (errors.Count > 0) throw new InvalidOperationException(string.Join("; ", errors));
-                    foreach (Snapshot s in parts) covered.Add(s.Index);
-                    used.Add(prior);
+                    foreach (Snapshot s in prior.Parts) covered.Add(s.Index);
                 }
-                if (used.Count > 0)
+                if (open.Count > 0)
                 {
                     // Parts added to the tweak after it was turned on have no saved value: give them the Windows default.
                     for (int i = changes.Count - 1; i >= 0; i--) if (!covered.Contains(changes[i].Key)) changes[i].Value.RestoreDefault(System);
-                    // An entry stays open while a part outside this scope is still on: turning that part off needs its saved value.
-                    foreach (HistoryEntry e in used)
-                        if (scope == ChangeScope.All || !e.Before.Any(s => !covered.Contains(s.Index) && Matches(t, s) && IsOnNow(t.Changes[s.Index]))) consumed.Add(e);
                     how = "Turned off (restored the values from before it was turned on).";
                 }
                 else
@@ -377,6 +440,10 @@ namespace TweakBench.Core
                 // A scoped apply promises "off", so a part that was already on before Tweak Bench gets the Windows default as well.
                 if (scope != ChangeScope.All)
                     for (int i = changes.Count - 1; i >= 0; i--) if (IsOnNow(changes[i].Value)) changes[i].Value.RestoreDefault(System);
+                // Consume only after every write succeeded and only when no other scope or account still needs the entry.
+                foreach (Prior prior in open)
+                    if (!prior.KeepOpen && (scope == ChangeScope.All ||
+                        !prior.Entry.Before.Any(s => !covered.Contains(s.Index) && IsOnNow(t.Changes[s.Index])))) consumed.Add(prior.Entry);
                 entry.Ok = true;
                 batch.Entries.Add(entry);
                 return new ItemResult { Item = item, Ok = true, Message = how };
@@ -390,37 +457,62 @@ namespace TweakBench.Core
             }
         }
 
-        /// <summary>The changes an entry saved, so half of a mixed tweak can be undone on its own. The whole tweak when that cannot be told.</summary>
-        static List<Change> Covered(Tweak t, HistoryEntry entry)
-        {
-            if (entry.Before.Count == 0 || entry.Before.Any(s => !Matches(t, s))) return t.Changes;
-            return entry.Before.Select(s => t.Changes[s.Index]).ToList();
-        }
-
         /// <summary>Why an entry cannot be undone here, or null when it can.</summary>
         public string CannotUndo(HistoryBatch batch, HistoryEntry entry)
         {
+            return CheckUndo(batch, entry, out _);
+        }
+
+        /// <summary>Only an individually confirmed recovery may use a name-only legacy entry. Never use this for batch undo.</summary>
+        public bool CanConfirmLegacyUndo(HistoryBatch batch, HistoryEntry entry)
+        {
+            CheckUndo(batch, entry, out bool legacy);
+            return legacy;
+        }
+
+        string CheckUndo(HistoryBatch batch, HistoryEntry entry, out bool legacy)
+        {
+            legacy = false;
+            if (batch == null || entry == null || batch.Entries == null || !batch.Entries.Contains(entry)) return "This change does not belong to the selected history entry.";
             if (entry.Action == "undo") return "This entry is itself an undo.";
             if (!entry.Ok) return entry.RolledBack ? "This change failed and was already put back." : "This change failed; there is nothing to undo.";
             if (entry.UndoneUtc != null) return "Already undone.";
             if (!IsThisPc(batch)) return "Made on " + batch.Machine + ". Undo is only possible on that PC.";
             Tweak t = find(entry.TweakId);
             if (t == null) return "This version of Tweak Bench no longer has that tweak.";
-            if (!string.IsNullOrEmpty(WrongUserReason) && ChangesCurrentUser(Covered(t, entry))) return WrongUserReason;
-            if (Covered(t, entry).Any(c => c.NeedsAdmin) && !System.IsElevated) return "Needs administrator rights.";
+            if (entry.Before == null || entry.Before.Count == 0 || entry.Before.Any(s => s == null || !Matches(t, s)))
+                return "The saved values do not match this version of the tweak.";
+            var changes = entry.Before.Select(s => t.Changes[s.Index]).ToList();
+            if (changes.Any(c => c.NeedsAdmin) && !System.IsElevated) return "Needs administrator rights.";
+            if (ChangesCurrentUser(changes))
+            {
+                if (!string.IsNullOrEmpty(WrongUserReason)) return WrongUserReason;
+                if (string.IsNullOrWhiteSpace(System.UserSid)) return AccountUnknown;
+                if (!SameAccount(batch))
+                {
+                    legacy = LegacyCandidate(batch);
+                    return legacy ? "This older entry has no account ID. Review it individually before restoring."
+                        : "This change could not be linked to the current Windows account.";
+                }
+            }
             return null;
         }
 
         /// <summary>Restores the state saved in <paramref name="entry"/> and records the undo as its own batch.</summary>
         public ItemResult Undo(HistoryBatch batch, HistoryEntry entry)
         {
+            return Undo(batch, entry, false);
+        }
+
+        public ItemResult Undo(HistoryBatch batch, HistoryEntry entry, bool confirmLegacy)
+        {
             lock (gate)
             {
                 Tweak t = find(entry.TweakId);
                 var item = new PlanItem(t, entry.Action == "off");
-                string why = CannotUndo(batch, entry);
-                if (why != null) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = why };
-                var undo = new HistoryBatch { Id = Guid.NewGuid().ToString("N"), TimeUtc = Now(), Label = "Undo: " + entry.Title, Machine = Machine, MachineId = MachineId, User = User };
+                string why = CheckUndo(batch, entry, out bool legacy);
+                if (why != null && !(confirmLegacy && legacy)) return new ItemResult { Item = item, Ok = false, Skipped = true, Message = why };
+                var undo = NewBatch("Undo: " + entry.Title);
                 var record = new HistoryEntry { TweakId = t.Id, Title = t.Title, Action = "undo" };
                 try { record.Before = CaptureAll(Available(t).Where(kv => entry.Before.Any(s => s.Index == kv.Key)).ToList()); } catch (Exception) { record.Before = new List<Snapshot>(); }
                 List<string> errors = RestoreAll(t, entry.Before);
@@ -432,10 +524,12 @@ namespace TweakBench.Core
                     entry.UndoneUtc = undo.TimeUtc; entry.UndoneBy = undo.Id;
                     // Undoing an "off" brings the tweak back on: the "on" entry that the "off" consumed is open again,
                     // so a later "off" restores the original pre-Tweak-Bench values rather than the Windows default.
-                    if (entry.Action == "off" && History != null)
-                        foreach (HistoryBatch b in History.Batches)
+                    if (entry.Action == "off" && History != null && !string.IsNullOrEmpty(batch.Id))
+                        foreach (HistoryBatch b in History.Batches.Where(IsThisPc))
                             foreach (HistoryEntry e in b.Entries)
-                                if (e.TweakId == entry.TweakId && e.Action == "on" && e.UndoneBy == batch.Id) { e.UndoneUtc = null; e.UndoneBy = null; }
+                                if (e.TweakId == entry.TweakId && e.Action == "on" && e.UndoneBy == batch.Id &&
+                                    (SameAccount(b) || legacy && LegacyCandidate(b) || e.Before.All(s => s != null && Matches(t, s) && InScope(t.Changes[s.Index], ChangeScope.Machine))))
+                                { e.UndoneUtc = null; e.UndoneBy = null; }
                 }
                 string historyError = History == null ? null : AddToHistory(undo);
                 return new ItemResult { Item = item, Ok = record.Ok, Message = record.Ok ? "Undone." : "Undo failed: " + record.Error, HistoryError = historyError };
