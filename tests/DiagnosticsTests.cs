@@ -102,6 +102,9 @@ namespace TweakBench.Tests
             r.Checks.Add(load);
             t.Check(r.Headline.StartsWith("This run found something worth a look: processor (load test)."), "this run first: " + r.Headline);
             t.Check(ReferenceEquals(load, r.Findings[0]), "this run's finding leads the list");
+            r.Checks.Add(new DiagCheck(Diagnostics.Memory, "Memory check") { Id = "x" }.Set(CheckStatus.Problem, "Bad"));
+            t.Check(r.Headline.StartsWith("This run found a problem: memory (memory check). Worth a look: processor (load test)."), "problems and warnings are told apart: " + r.Headline);
+            r.Checks.RemoveAt(r.Checks.Count - 1);
             slowed.Explained = true;
             t.Check(r.Findings.Count == 1 && r.Count(CheckStatus.Warning) == 1, "an explained event no longer counts");
 

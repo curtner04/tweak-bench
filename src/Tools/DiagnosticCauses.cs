@@ -256,8 +256,8 @@ namespace TweakBench.Tools
             if (c.Kind == "muted" || c.Kind == "service") return;
             bool mic = c.Id == "sound.microphone";
             if (mic) Cause(c, "mute-key", "A mute switch or key", "Look for a switch on the headset or its cable, and a microphone key on the keyboard.");
-            Cause(c, "wrong-device", mic ? "Windows listens to a different microphone" : "Windows plays through a different device", "Check which one is chosen in Sound settings.").With("Sound settings", settings);
-            if (c.Kind == "one") Cause(c, "balance", "The left and right balance is not even", "Sound settings, your device, then Left channel and Right channel.").With("Sound settings", settings);
+            Cause(c, "wrong-device", mic ? "Windows listens to a different microphone" : "Windows plays through a different device", "Check which one is chosen in Sound settings.");
+            if (c.Kind == "one") Cause(c, "balance", "The left and right balance is not even", "Sound settings, your device, then Left channel and Right channel.");
             if (c.Kind == "gaps" || c.Kind == "distorted" || c.Kind == "lost") Cause(c, "effects", "Audio effects", "Turn off audio enhancements for the device, and any equalizer such as THX, Nahimic or Dolby.").With("Playback devices", "mmsys", "Open the device's properties to find Enhancements");
             Cause(c, "cable", "A cable, plug or wireless link", "Unplug it and try another port or cable. Charge wireless headsets.");
             Cause(c, "audio-driver", "The sound driver", "Install the maker's newest driver, or remove the device in Device Manager and restart.").With("Open Device Manager", "devmgmt").With("Open the support page", MakerHelp.Support(x.Maker));

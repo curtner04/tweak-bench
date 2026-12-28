@@ -128,8 +128,14 @@ namespace TweakBench.Tools
             var logs = Findings.Where(c => c.FromLogs).ToList();
             if (now.Count + logs.Count == 0) return "Everything checked looks healthy.";
             string first = now.Count == 0 ? "This run's tests found nothing wrong."
-                : (now.Any(c => c.Status == CheckStatus.Problem) ? "This run found a problem: " : "This run found something worth a look: ") + Names(now) + ".";
+                : string.Join(" ", new[] { Part("This run found a problem: ", now, CheckStatus.Problem), Part(now.Any(c => c.Status == CheckStatus.Problem) ? "Worth a look: " : "This run found something worth a look: ", now, CheckStatus.Warning) }.Where(s => s.Length > 0));
             return first + (logs.Count == 0 ? "" : " Windows' records from the last weeks also show: " + Names(logs) + ".");
+        }
+
+        static string Part(string intro, List<DiagCheck> list, CheckStatus s)
+        {
+            var some = list.Where(c => c.Status == s).ToList();
+            return some.Count == 0 ? "" : intro + Names(some) + ".";
         }
 
         static string Names(List<DiagCheck> list) { return string.Join("; ", list.Select(c => (c.Area.StartsWith("Windows") ? c.Area : c.Area.ToLowerInvariant()) + " (" + char.ToLowerInvariant(c.Name[0]) + c.Name.Substring(1) + ")")); }
