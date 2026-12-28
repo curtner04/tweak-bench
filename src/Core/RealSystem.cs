@@ -30,7 +30,14 @@ namespace TweakBench.Core
 
         public RealSystem()
         {
-            try { using (WindowsIdentity id = WindowsIdentity.GetCurrent()) elevated = new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator); }
+            try
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    UserSid = id.User?.Value;
+                    elevated = new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
             catch (Exception) { elevated = false; }
             int b = 0;
             string ed = "";
@@ -47,6 +54,7 @@ namespace TweakBench.Core
         }
 
         public bool IsElevated { get { return elevated; } }
+        public string UserSid { get; }
         public int Build { get { return build; } }
         public string Edition { get { return edition; } }
 

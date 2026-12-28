@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Collections.Generic;
 using System.Security.Cryptography;
@@ -11,6 +12,8 @@ using Microsoft.Win32;
 
 namespace TweakBench.Tools
 {
+    internal enum UpdateScope { None, CurrentUser, AllUsers, Ambiguous }
+
     /// <summary>A newer Tweak Bench installer published on GitHub.</summary>
     public sealed class UpdateOffer
     {
@@ -39,8 +42,9 @@ namespace TweakBench.Tools
         public const string LatestInstallerUrl = "https://github.com/curtner04/tweak-bench-downloads/releases/latest/download/TB-Setup.exe";
         /// <summary>Inno Setup's uninstall entry for Tweak Bench (AppId in App Maintenance's Build-Installers.ps1).</summary>
         public const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{D6E52E38-BF97-4330-94EE-82B154EEA445}_is1";
-        /// <summary>No installer window, no message boxes, never restarts the PC; Restart Manager closes what holds the files.</summary>
-        public const string SilentArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CLOSEAPPLICATIONS";
+        /// <summary>Never ask Restart Manager to stop applications or let Setup restart the PC.</summary>
+        public const string SilentArguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS";
+        internal const string AppProcess = "Tweak Bench", NotificationProcess = "Tweak Bench Notifications";
 
         static readonly Regex TagVersion = new Regex(@"\Ahttps://github\.com/curtner04/tweak-bench-downloads/releases/download/tweak-bench-([0-9]+\.[0-9]+\.[0-9]+)(?:-([0-9a-f]{16}))?/TB-Setup\.exe\z", RegexOptions.CultureInvariant);
 
@@ -73,36 +77,64 @@ namespace TweakBench.Tools
             catch (Exception) { return false; }
         }
 
-        /// <summary>
-        /// True when Tweak Bench was installed for all users (its uninstall entry is under HKLM and not HKCU). Such an install can only be
-        /// updated with administrator rights: Inno Setup keeps the previous install mode and asks for /ALLUSERS.
-        /// </summary>
-        public static bool InstalledForAllUsers()
+        // A machine install can coexist with a per-user install in a different folder.
+        // Never select an installation or a privilege level solely by which key exists first.
+        internal static UpdateScope ResolveScope(string folder, string user, string machine)
         {
-            try
-            {
-                using (RegistryKey user = Registry.CurrentUser.OpenSubKey(UninstallKey))
-                    if (user != null && !string.IsNullOrWhiteSpace(user.GetValue("InstallLocation") as string)) return false;
-                using (RegistryKey machine = Registry.LocalMachine.OpenSubKey(UninstallKey))
-                    return machine != null && !string.IsNullOrWhiteSpace(machine.GetValue("InstallLocation") as string);
-            }
-            catch (Exception) { return false; }
+            bool forUser = IsInstalledFolder(folder, user);
+            bool forMachine = IsInstalledFolder(folder, machine);
+            if (forUser && forMachine) return UpdateScope.Ambiguous;
+            if (forMachine) return UpdateScope.AllUsers;
+            return forUser ? UpdateScope.CurrentUser : UpdateScope.None;
         }
 
-        /// <summary>Where the installer put Tweak Bench for this user (or for all users), or null when it was never installed.</summary>
-        public static string InstallLocation()
+        static string InstallLocation(RegistryKey hive)
         {
-            foreach (RegistryKey hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            using (RegistryKey key = hive.OpenSubKey(UninstallKey))
+                return key == null ? null : key.GetValue("InstallLocation") as string;
+        }
+
+        internal static UpdateScope InstalledScope(string folder)
+        {
+            try { return ResolveScope(folder, InstallLocation(Registry.CurrentUser), InstallLocation(Registry.LocalMachine)); }
+            catch (Exception) { return UpdateScope.None; }
+        }
+
+        // An older installer can also stop other sessions' helpers by process name. If we
+        // cannot rule that out, leave the user's current work alone and let them try later.
+        internal static bool OtherProcessRunning()
+        {
+            int current;
+            using (Process self = Process.GetCurrentProcess()) current = self.Id;
+            foreach (string name in new[] { AppProcess, NotificationProcess })
             {
+                Process[] processes = Process.GetProcessesByName(name);
                 try
                 {
-                    using (RegistryKey key = hive.OpenSubKey(UninstallKey))
-                    {
-                        string value = key == null ? null : key.GetValue("InstallLocation") as string;
-                        if (!string.IsNullOrWhiteSpace(value)) return value;
-                    }
+                    foreach (var process in processes) if (process.Id != current) return true;
                 }
-                catch (Exception) { }
+                finally { foreach (var process in processes) process.Dispose(); }
+            }
+            return false;
+        }
+
+        internal static string UpdateBlocker(bool network, bool recorder, bool sharing, bool notifications, Func<bool> otherRunning)
+        {
+            var parts = new List<string>();
+            if (network) parts.Add("Watch for interruptions in Network health → Does your internet cut out?");
+            if (recorder) parts.Add("background recording in What's using my PC → Timeline");
+            if (sharing) parts.Add("sharing in Other PCs");
+            if (notifications) parts.Add("Move notification pop-ups in System & desktop");
+            if (parts.Count > 0)
+                return "Update paused. When ready, turn off " + string.Join(", ", parts) +
+                    ". Choose Update now again, then turn them back on as needed.";
+            try
+            {
+                if (otherRunning()) return "Update paused. Wait for other Tweak Bench tasks and notification helpers to finish, including in other Windows sessions. Then try again.";
+            }
+            catch (Exception)
+            {
+                return "Update paused. Windows could not confirm that background tasks have finished. Reopen Tweak Bench as the signed-in user and try again.";
             }
             return null;
         }
@@ -192,7 +224,11 @@ namespace TweakBench.Tools
 
         internal static string StageInstaller(Stream input, string folder, UpdateOffer offer)
         {
-            Directory.CreateDirectory(folder);
+            if (!LocalPath(folder) || new DriveInfo(Path.GetPathRoot(folder)).DriveType != DriveType.Fixed)
+                throw new IOException("Updates need a local folder on a fixed drive.");
+            for (var dir = Directory.CreateDirectory(folder); dir != null; dir = dir.Parent)
+                if ((dir.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("The update folder uses a link. Choose a local installation folder before updating.");
             string target = Path.Combine(folder, "TB-Setup-" + Guid.NewGuid().ToString("N") + ".exe");
             bool created = false;
             try
@@ -214,6 +250,13 @@ namespace TweakBench.Tools
             catch { if (created) TryDelete(target); throw; }
         }
 
+        internal static bool LocalPath(string path)
+        {
+            return path != null && Regex.IsMatch(path, @"\A[A-Za-z]:\\") &&
+                path.IndexOf(':', 2) < 0 && path.IndexOfAny(Path.GetInvalidPathChars()) < 0 &&
+                string.Equals(path, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>
         /// The PowerShell script that finishes the update once Tweak Bench has closed: it waits for process <paramref name="appPid"/>,
         /// runs the installer silently, writes the installer's exit code to <paramref name="resultFile"/> ("version|code") and opens
@@ -225,38 +268,66 @@ namespace TweakBench.Tools
         }
 
         /// <summary>
-        /// The finisher. A per-user install runs it with standard rights (and it refuses administrator rights, so files never land in
-        /// another account's profile). An install for all users runs it elevated: it then passes /ALLUSERS and opens Tweak Bench again
-        /// through Explorer, so the app comes back as the signed-in user, not as the administrator who approved the prompt.
+        /// Both finishers run with standard rights. For all users, only the verified setup executable prompts for
+        /// elevation. Never give an elevated installer a log destination in a user-controlled folder. The standard
+        /// process owns the result, cleanup and restart, including when a different account approves installation.
         /// </summary>
         public static string BuildScript(int appPid, string setupExe, string appExe, UpdateOffer offer, string resultFile, string logFile, bool allUsers)
         {
+            if (appPid < 1 || !LocalPath(setupExe) || !LocalPath(appExe) || !LocalPath(resultFile) || (!allUsers && !LocalPath(logFile)) ||
+                !string.Equals(Path.GetExtension(setupExe), ".exe", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetFileName(appExe), AppProcess + ".exe", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Use a local Tweak Bench installation and local update files.");
             string pid = appPid.ToString(CultureInfo.InvariantCulture);
             var sb = new StringBuilder();
             sb.AppendLine("$ErrorActionPreference = 'Stop'");
+            sb.AppendLine("if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }");
             sb.AppendLine("$code = -3");
             sb.AppendLine("$file = $null");
+            sb.AppendLine("$setup = " + Quote(setupExe));
             sb.AppendLine("try {");
-            if (!allUsers) sb.AppendLine("  if (([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 1 }");
             sb.AppendLine("  $deadline = [DateTime]::UtcNow.AddSeconds(120)");
             sb.AppendLine("  while (Get-Process -Id " + pid + " -ErrorAction SilentlyContinue) {");
             sb.AppendLine("    if ([DateTime]::UtcNow -gt $deadline) { exit 1 }");
             sb.AppendLine("    Start-Sleep -Milliseconds 250");
             sb.AppendLine("  }");
-            sb.AppendLine("  $file = [IO.File]::Open(" + Quote(setupExe) + ", 'Open', 'Read', 'Read')");
+            sb.AppendLine("  $path = $setup");
+            sb.AppendLine("  while ($path) {");
+            sb.AppendLine("    if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked update path' }");
+            sb.AppendLine("    $path = [IO.Path]::GetDirectoryName($path)");
+            sb.AppendLine("  }");
+            sb.AppendLine("  $file = [IO.File]::Open($setup, 'Open', 'Read', 'Read')");
+            sb.AppendLine("  if ($file.Length -ne " + offer.Bytes.ToString(CultureInfo.InvariantCulture) + ") { throw 'Wrong installer size' }");
             sb.AppendLine("  $sha = [Security.Cryptography.SHA256]::Create()");
             sb.AppendLine("  try { $hash = [BitConverter]::ToString($sha.ComputeHash($file)).Replace('-', '') } finally { $sha.Dispose() }");
-            sb.AppendLine("  if ($file.Length -eq " + offer.Bytes.ToString(CultureInfo.InvariantCulture) + " -and $hash -eq " + Quote(offer.Sha256) + ") {");
-            sb.AppendLine("    $code = -2");
-            sb.AppendLine("    $opts = " + Quote(SilentArguments + (allUsers ? " /ALLUSERS" : "") + " /LOG=") + " + [char]34 + " + Quote(logFile) + " + [char]34");
-            sb.AppendLine("    $p = Start-Process -FilePath " + Quote(setupExe) + " -ArgumentList $opts -Wait -PassThru");
-            sb.AppendLine("    $code = $p.ExitCode");
-            sb.AppendLine("  }");
-            sb.AppendLine("} catch {} finally { if ($file) { $file.Dispose() } }");
-            sb.AppendLine("try { [IO.File]::WriteAllText(" + Quote(resultFile) + ", " + Quote(offer.Version + "|") + " + $code) } catch {}");
-            sb.AppendLine("try { Remove-Item -LiteralPath " + Quote(setupExe) + " -ErrorAction SilentlyContinue } catch {}");
-            if (allUsers) sb.AppendLine("try { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ([char]34 + " + Quote(appExe) + " + [char]34) } catch {}");
-            else sb.AppendLine("try { Start-Process -FilePath " + Quote(appExe) + " } catch {}");
+            sb.AppendLine("  if ($hash -ne " + Quote(offer.Sha256) + ") { throw 'Wrong installer digest' }");
+            sb.AppendLine("  $code = -4");
+            foreach (string name in new[] { AppProcess, NotificationProcess })
+                sb.AppendLine("  if ([Diagnostics.Process]::GetProcessesByName(" + Quote(name) + ").Length -gt 0) { throw 'Still active' }");
+            sb.AppendLine("  $code = -2");
+            sb.AppendLine("  $start = [Diagnostics.ProcessStartInfo]::new()");
+            sb.AppendLine("  $start.FileName = $setup");
+            sb.AppendLine("  $start.WorkingDirectory = [Environment]::SystemDirectory");
+            if (allUsers)
+            {
+                sb.AppendLine("  $start.Arguments = " + Quote(SilentArguments + " /ALLUSERS"));
+                sb.AppendLine("  $start.UseShellExecute = $true");
+                sb.AppendLine("  $start.Verb = 'runas'");
+            }
+            else
+            {
+                sb.AppendLine("  $start.Arguments = " + Quote(SilentArguments + " /CURRENTUSER /LOG=") + " + [char]34 + " + Quote(logFile) + " + [char]34");
+                sb.AppendLine("  $start.UseShellExecute = $false");
+            }
+            sb.AppendLine("  $p = [Diagnostics.Process]::Start($start)");
+            sb.AppendLine("  try { $p.WaitForExit(); $code = $p.ExitCode } finally { $p.Dispose() }");
+            sb.AppendLine("} catch {");
+            if (allUsers)
+                sb.AppendLine("  for ($e = $_.Exception; $e; $e = $e.InnerException) { if ($e -is [ComponentModel.Win32Exception] -and $e.NativeErrorCode -eq 1223) { $code = -5 } }");
+            sb.AppendLine("} finally { if ($file) { $file.Dispose() } }");
+            sb.AppendLine("try { [IO.File]::WriteAllText(" + Quote(resultFile) + ", " + Quote(offer.Version + "|") + " + $code" + (allUsers ? " + '|all'" : "") + ") } catch {}");
+            sb.AppendLine("try { if ($file) { [IO.File]::Delete($setup) } } catch {}");
+            sb.AppendLine("try { Start-Process -FilePath " + Quote(appExe) + " -ArgumentList '--no-elevate' } catch {}");
             return sb.ToString();
         }
 
@@ -276,18 +347,27 @@ namespace TweakBench.Tools
         {
             failed = false;
             if (string.IsNullOrWhiteSpace(resultText)) return null;
-            string[] parts = resultText.Trim().Split('|');
-            string version = parts[0].Trim();
-            int code;
-            if (parts.Length < 2 || !int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out code)) code = -1;
-            if (code == 0 && Version.TryParse(version, out var target) && Version.TryParse(runningVersion, out var current) && current >= target) return "Tweak Bench was updated to " + runningVersion + ".";
             failed = true;
+            const string invalid = "The update result could not be read. Check the version in Tweak Bench before retrying.";
+            if (resultText.Length > 128) return invalid;
+            string[] parts = resultText.Trim().Split('|');
+            bool machine = parts.Length == 3 && parts[2] == "all";
+            if ((parts.Length != 2 && !machine) || !Version.TryParse(parts[0], out var target) || target.ToString() != parts[0] ||
+                !int.TryParse(parts[1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var code)) return invalid;
+            if (code == 0 && Version.TryParse(runningVersion, out var current) && current >= target)
+            {
+                failed = false;
+                return "Tweak Bench was updated to " + runningVersion + ".";
+            }
+            if (code == -5) return "Administrator approval was canceled. Choose Update now when you are ready to update Tweak Bench for all users.";
+            if (code == -4) return "Update paused. Wait for other Tweak Bench tasks and notification helpers to finish in all Windows sessions, then choose Update now.";
             if (code == -3) return "The installer could not be verified again. Tweak Bench stayed on " + runningVersion + ". Retry the update.";
             string why = code == 0 ? "the installer finished but this is still " + runningVersion
                 : code == -2 ? "the installer could not be started"
                 : code == -1 ? "the installer's result is unknown"
                 : "the installer stopped with code " + code.ToString(CultureInfo.InvariantCulture);
-            return "The update to " + version + " did not install (" + why + "). Details: " + logFile;
+            return "The update to " + target + " did not install (" + why + "). " +
+                (machine ? "Check administrator access and retry when all users have finished." : "Details: " + logFile);
         }
 
         internal static void TryDelete(string file) { try { if (File.Exists(file)) File.Delete(file); } catch (Exception) { } }

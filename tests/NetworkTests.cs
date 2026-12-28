@@ -14,6 +14,7 @@ namespace TweakBench.Tests
         {
             Probes(t);
             Verdicts(t);
+            PlainLanguage(t);
             Detector(t);
             Events(t);
             LogFiles(t);
@@ -575,6 +576,78 @@ namespace TweakBench.Tests
                 Dns = { new DnsResult { Server = "192.168.1.1", Answered = true, Rcode = 0, Ms = 12 } },
                 Web = "ok", WebMs = 40, NewErrors = 0,
             };
+        }
+
+        static void PlainLanguage(T t)
+        {
+            t.Check(NetProbe.ExpectedTestPage(new StringReader(NetProbe.NcsiText + "\r\n")), "normal Windows connectivity test page");
+            var portal = new StringReader(new string('x', 8000));
+            t.Check(!NetProbe.ExpectedTestPage(portal) && portal.Peek() == 'x', "unexpected page is read only up to a small limit");
+            var r = new DiagReport();
+            var m = Healthy(true);
+            m.Path.Name = m.Wifi.Ssid = "private example";
+            m.WebError = "private message";
+            r.Checks.Add(new DiagCheck("private", "private").Set(CheckStatus.Info, "private"));
+            var summary = NetworkSummary.Check(m, r);
+            t.Equal(CheckStatus.Good, summary.Status, "good check");
+            t.Equal(3, summary.Readings.Count, "three short readings");
+            t.Check(!summary.ForSharing().Contains("private") && !summary.ForSharing().Contains("192.168."), "summary excludes raw names, notes and addresses");
+            m.Wifi.Rssi = -81;
+            t.Check(NetworkSummary.Check(m, r).Next.Contains("closer"), "one action for weak signal");
+            m.Wifi.NeedsLocation = true;
+            t.Equal("Not measured", NetworkSummary.Check(m, r).Readings[0].Value, "hidden Wi-Fi is unknown");
+            m.Wifi = new WifiInfo { Connected = false };
+            t.Check(NetworkSummary.Check(m, r).OfferSettings, "lost Wi-Fi after web success points to settings");
+            m.Wifi = new WifiInfo { Connected = true };
+            t.Equal(CheckStatus.Skipped, NetworkCheck.WifiCheck(m.Wifi, m.Path).Status, "missing signal is not strong");
+            m.Router = Dead();
+            t.Equal(CheckStatus.Good, NetworkSummary.Check(m, r).Status, "silent router can still pass web traffic");
+            m.Cloudflare = m.Google = Dead();
+            t.Equal(CheckStatus.Info, NetworkCheck.Judge(m)[0].Status, "blocked timing checks with web working do not throw or claim timing");
+            t.Equal(CheckStatus.Info, NetworkSummary.Check(m, r).Status, "page loaded, timing unknown");
+            m.Web = "portal";
+            t.Check(NetworkSummary.Check(m, r).Headline.Contains("sign-in") && NetworkCheck.Judge(m)[0].Status == CheckStatus.Warning, "unexpected page even without ping answers");
+            m.Web = "fail";
+            t.Equal(CheckStatus.Problem, NetworkSummary.Check(m, r).Status, "failed page and both probes");
+            t.Equal(CheckStatus.Problem, NetworkSummary.Check(new NetMeasurements(), r).Status, "no active path");
+            m = Healthy(false);
+            m.Dns[0].Answered = false;
+            t.Check(NetworkSummary.Check(m, r).Meaning.Contains("page opened"), "web success despite failed direct DNS");
+            m.Web = "fail";
+            t.Check(NetworkSummary.Check(m, r).Meaning.Contains("by name"), "DNS in everyday words");
+            m = Healthy(false);
+            m.Google = m.Cloudflare = Good(180);
+            t.Check(NetworkSummary.Check(m, r).Headline.Contains("slow"), "slow response");
+            m = Healthy(false);
+            m.NewErrors = 5;
+            t.Check(NetworkSummary.Check(m, r).Next.Contains("cable"), "wired adapter errors");
+            r.Checks.Add(new DiagCheck(NetworkCheck.History, "private").Set(CheckStatus.Warning, "private"));
+            t.Check(NetworkSummary.Check(Healthy(false), r).Meaning.Contains("Earlier"), "past trouble separate from current");
+            r.Cancelled = true;
+            t.Equal("Check stopped", NetworkSummary.Check(Healthy(true), r).Headline, "stopping suppresses partial verdict");
+            var minutes = new List<NetMinute>();
+            var drops = new List<NetDrop>();
+            t.Equal(CheckStatus.Info, NetworkSummary.History(drops, minutes).Status, "empty monitoring does not imply healthy");
+            minutes.Add(new NetMinute { Samples = 60, InternetOk = 60 });
+            t.Equal(CheckStatus.Good, NetworkSummary.History(drops, minutes).Status, "monitored time with no events");
+            minutes[0].InternetOk = 0;
+            t.Equal(CheckStatus.Info, NetworkSummary.History(drops, minutes).Status, "a missing drop record cannot hide failed readings");
+            minutes[0].InternetOk = 60;
+            drops.Add(new NetDrop { Kind = NetDrop.KindSlow, Note = "private" });
+            t.Equal(CheckStatus.Info, NetworkSummary.History(drops, minutes).Status, "slow is not a full drop");
+            drops.Add(new NetDrop { Note = "private", Ssid = "private" });
+            var history = NetworkSummary.History(drops, minutes);
+            t.Check(history.Headline.StartsWith("1 ") && !history.ForSharing().Contains("private"), "count only drops and omit notes");
+            t.Equal("Unknown", history.Readings[0].Value, "no invented duration");
+            var sampleDrops = NetMonitorReport.SampleDrops(T0);
+            history = NetworkSummary.History(sampleDrops, minutes);
+            t.Equal("2 min 56 sec", history.Readings[0].Value, "durations add only connection losses");
+            t.Equal("1 min 35 sec", history.Readings[1].Value, "longest interruption");
+            t.Equal("1", history.Readings[2].Value, "slow periods counted separately");
+            t.Check(history.Next.Contains("closer"), "majority Wi-Fi trouble has a specific next step");
+            sampleDrops.ForEach(d => d.Cause = NetDrop.CauseProvider);
+            t.Check(NetworkSummary.History(sampleDrops, minutes).Next.Contains("provider"), "provider advice includes a second device check");
+            t.Check(!NetworkCheck.Sample(T0).Network.ForSharing().Contains("Home"), "sample share excludes SSID");
         }
 
         static void Verdicts(T t)

@@ -320,7 +320,7 @@ namespace TweakBench.App
                         using (WindowsIdentity me = WindowsIdentity.GetCurrent())
                             return me.IsSystem || me.User.IsWellKnown(WellKnownSidType.LocalServiceSid) || me.User.IsWellKnown(WellKnownSidType.NetworkServiceSid);
                     },
-                    IsOtherAccount = () => IsElevated() && SystemInfo.ExplorerOwnerDiffers(),
+                    IsOtherAccount = () => IsElevated() ? !TweakBench.Tools.LensCleanup.SameSessionUser() : SystemInfo.ExplorerOwnerDiffers(),
                     TakeLock = TakeAppLocks,
                     History = readOnly => readOnly ? HistoryStore.ReadOnly(Paths.HistoryFile) : HistoryStore.Load(),
                     Profiles = new ProfileStore(),

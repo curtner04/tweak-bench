@@ -546,8 +546,16 @@ namespace TweakBench.Tools
 
         // ------------------------------------------------------------------ Windows' connectivity test page
 
+        // The expected reply is only a few words. Discard larger sign-in pages without reading them into memory.
+        internal static bool ExpectedTestPage(TextReader reader)
+        {
+            var buffer = new char[128];
+            int n = reader.ReadBlock(buffer, 0, buffer.Length);
+            return n < buffer.Length && new string(buffer, 0, n).Trim() == NcsiText;
+        }
+
         /// <summary>"ok", "portal" (something else answered: a sign-in page or a filtering proxy) or "fail". <paramref name="ms"/> gets the time taken.</summary>
-        public static string WebTest(int timeoutMs, out double ms, out string error)
+        public static string WebTest(int timeoutMs, out double ms, out string error, CancellationToken ct = default(CancellationToken))
         {
             ms = double.NaN;
             error = null;
@@ -560,14 +568,19 @@ namespace TweakBench.Tools
                 req.AllowAutoRedirect = false;
                 req.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
                 req.UserAgent = "Microsoft NCSI";
-                using (var resp = (HttpWebResponse)req.GetResponse())
-                using (var reader = new StreamReader(resp.GetResponseStream()))
+                using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                using (deadline.Token.Register(req.Abort))
                 {
-                    string body = reader.ReadToEnd();
-                    ms = clock.Elapsed.TotalMilliseconds;
-                    if ((int)resp.StatusCode == 200 && body.Trim() == NcsiText) return "ok";
-                    error = "answered with HTTP " + (int)resp.StatusCode;
-                    return "portal";
+                    deadline.CancelAfter(timeoutMs);
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var reader = new StreamReader(resp.GetResponseStream()))
+                    {
+                        bool expected = resp.StatusCode == HttpStatusCode.OK && ExpectedTestPage(reader);
+                        ms = clock.Elapsed.TotalMilliseconds;
+                        if (expected) return "ok";
+                        error = "answered with HTTP " + (int)resp.StatusCode;
+                        return "portal";
+                    }
                 }
             }
             catch (WebException ex)

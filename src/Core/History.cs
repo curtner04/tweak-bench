@@ -18,6 +18,8 @@ namespace TweakBench.Core
         /// <summary>Stable id of the PC (Windows MachineGuid) so renaming the PC does not disable Undo. Null in older files and when unreadable.</summary>
         public string MachineId;
         public string User;
+        /// <summary>Account that recorded the previous values. Older files have only a display name.</summary>
+        public string UserSid;
         public List<HistoryEntry> Entries = new List<HistoryEntry>();
 
         public DateTime Time { get { DateTime t; return DateTime.TryParse(TimeUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out t) ? t.ToLocalTime() : DateTime.MinValue; } }
@@ -157,8 +159,16 @@ namespace TweakBench.Core
         /// <summary>Every successful "on" entry for a tweak on this PC that has not been undone, newest first.</summary>
         public List<HistoryEntry> OpenOn(string tweakId, Func<HistoryBatch, bool> isThisPc)
         {
+            return OpenOnWithBatch(tweakId, isThisPc).Select(pair => pair.Entry).ToList();
+        }
+
+        /// <summary>Keep each entry with its account and PC information until the engine has decided which parts it can use.</summary>
+        internal List<(HistoryBatch Batch, HistoryEntry Entry)> OpenOnWithBatch(string tweakId, Func<HistoryBatch, bool> isThisPc)
+        {
             lock (gate)
-                return Data.Batches.Where(isThisPc).SelectMany(b => b.Entries).Where(e => e.TweakId == tweakId && e.Action == "on" && e.Ok && e.UndoneUtc == null).Reverse().ToList();
+                return Data.Batches.Where(isThisPc).SelectMany(b => b.Entries
+                    .Where(e => e.TweakId == tweakId && e.Action == "on" && e.Ok && e.UndoneUtc == null)
+                    .Select(e => (b, e))).Reverse().ToList();
         }
 
         public HistoryBatch FindBatch(string id) { lock (gate) return Data.Batches.FirstOrDefault(b => b.Id == id); }

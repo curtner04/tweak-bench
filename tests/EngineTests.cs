@@ -69,6 +69,8 @@ namespace TweakBench.Tests
             MemorySystemBehaviour(t);
             StrictTypes(t);
             WrongUser(t);
+            AccountHistory(t);
+            LegacyAccountHistory(t);
             HistorySaveFailure(t);
             UnreadableBeforeState(t);
             DeniedTask(t);
@@ -556,6 +558,83 @@ namespace TweakBench.Tests
             t.Check(engine.Undo(accepted.Batch, entry).Ok, "original account can still undo");
         }
 
+        static void AccountHistory(T t)
+        {
+            var sys = new MemorySystem();
+            var user = TestKit.Make("test.personal", Reg.Dword(Hive.User, TestKit.Key, "U", 1, 0));
+            var machine = TestKit.Make("test.shared", Reg.Dword(Hive.Machine, TestKit.Key, "M", 1, 0));
+            var file = History(t);
+            var engine = TestKit.NewEngine(sys, file, user, machine);
+            sys.Seed(Hive.User, TestKit.Key, "U", RegKind.Dword, 13u);
+            sys.Seed(Hive.Machine, TestKit.Key, "M", RegKind.Dword, 11u);
+            engine.Apply(new[] { new PlanItem(user, true), new PlanItem(machine, true) }, "mixed batch");
+            var history = HistoryStore.Load(file);
+            var batch = history.Batches.Single();
+            var entry = batch.Entries[0];
+            string original = sys.UserSid;
+            t.Equal(original, batch.UserSid, "history round-trips the account ID");
+            var app = new Engine(sys, history, TestKit.Finder(user, machine)) { Machine = "PC-A", User = "renamed" };
+            t.Equal(null, app.CannotUndo(batch, entry), "an account rename does not lose its history");
+            t.Check(!Json.Serialize(app.CaptureProfile("portable", new[] { user }, true)).Contains(original), "profiles omit account ID");
+            t.Check(!SettingsSnapshot.Capture(app.Status).Contains(original), "comparison snapshots omit account ID");
+
+            app.User = batch.User;
+            sys.UserSid = "S-1-5-21-101-202-303-1002";
+            t.Check(!app.CanConfirmLegacyUndo(batch, entry), "a reused name cannot override a different SID");
+            t.Check(app.Undo(batch, entry, true).Skipped, "even a confirmation cannot authorize another SID");
+            t.Check(!app.Status(user).HasUndo && app.Status(user).TurnOffBlocked != null, "foreign values are never offered by Off");
+            t.Check(!TestKit.Off(app, user).Items.Single().Ok, "Off cannot silently restore a foreign value or default");
+            t.Equal(1u, TestKit.Dword(sys, "U").Value, "neither operation touched the new user's value");
+            var results = app.UndoBatch(batch);
+            t.Equal(1, results.Count(r => r.Ok), "only the machine change in a mixed batch can be undone");
+            t.Equal(11u, TestKit.Dword(sys, "M", Hive.Machine).Value, "machine undo uses original machine state");
+            t.Check(entry.CanUndo && TestKit.Dword(sys, "U") == 1u, "foreign user entry stays open and untouched");
+            sys.UserSid = null;
+            t.Check(app.Undo(batch, entry, true).Skipped, "unknown identity cannot authorize undo");
+            t.Check(!TestKit.Off(app, user).Items.Single().Ok, "unknown identity refuses writes");
+            sys.UserSid = original;
+            t.Check(app.Undo(batch, entry).Ok, "original owner still has Undo");
+            t.Equal(13u, TestKit.Dword(sys, "U").Value, "owner's exact value restored");
+            t.Equal(original, history.Batches.Last().UserSid, "undo batch records the account");
+        }
+
+        static void LegacyAccountHistory(T t)
+        {
+            var sys = new MemorySystem();
+            var tw = TestKit.Make("test.older", Reg.Dword(Hive.User, TestKit.Key, "L", 1, 0));
+            var file = History(t);
+            sys.Seed(Hive.User, TestKit.Key, "L", RegKind.Dword, 9u);
+            var engine = TestKit.NewEngine(sys, file, tw);
+            TestKit.On(engine, tw);
+            // Model schema 1 as written before account IDs were recorded, with no UserSid field at all.
+            var saved = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+            var old = (Dictionary<string, object>)((System.Collections.ArrayList)saved["Batches"])[0];
+            old.Remove("UserSid");
+            File.WriteAllText(file, Json.Serialize(saved));
+            var history = HistoryStore.Load(file);
+            var batch = history.Batches.Single();
+            var entry = batch.Entries.Single();
+            var app = new Engine(sys, history, TestKit.Finder(tw)) { Machine = "PC-A", User = "TESTER" };
+            t.Check(batch.UserSid == null && app.CanConfirmLegacyUndo(batch, entry), "legacy name match offers individual confirmation");
+            t.Check(app.CannotUndo(batch, entry) != null && !app.Undo(batch, entry).Ok, "legacy identity cannot silently authorize undo");
+            t.Check(app.UndoBatch(batch).Single().Skipped && entry.CanUndo, "batch undo never confirms an old account");
+            t.Check(!TestKit.Off(app, tw).Items.Single().Ok && TestKit.Dword(sys, "L") == 1u, "legacy Off cannot assume an account match");
+            app.User = "different";
+            t.Check(!app.CanConfirmLegacyUndo(batch, entry) && app.Undo(batch, entry, true).Skipped, "different name cannot confirm");
+            app.User = "tester";
+            app.Machine = "PC-B";
+            t.Check(!app.CanConfirmLegacyUndo(batch, entry), "confirmation does not bypass PC identity");
+            app.Machine = "PC-A";
+            app.WrongUserReason = "Different desktop account.";
+            t.Check(app.Undo(batch, entry, true).Skipped, "account is checked again when confirmation returns");
+            app.WrongUserReason = null;
+            batch.UserSid = "";
+            t.Check(!app.CanConfirmLegacyUndo(batch, entry), "an invalid SID is not treated as a missing legacy field");
+            batch.UserSid = null;
+            t.Check(app.Undo(batch, entry, true).Ok && TestKit.Dword(sys, "L") == 9u, "confirmed individual recovery restores the old value");
+            t.Check(batch.UserSid == null && !app.CanConfirmLegacyUndo(batch, entry), "confirmation neither relabels the batch nor permits repeated undo");
+        }
+
         static void HistorySaveFailure(T t)
         {
             var sys = new MemorySystem();
@@ -603,6 +682,7 @@ namespace TweakBench.Tests
             public string DeniedTask;
             public DenyingSystem(ISystem inner) { this.inner = inner; }
             public bool IsElevated { get { return inner.IsElevated; } }
+            public string UserSid { get { return inner.UserSid; } }
             public int Build { get { return inner.Build; } }
             public string Edition { get { return inner.Edition; } }
             public RegData ReadValue(Hive hive, string path, string name) { return inner.ReadValue(hive, path, name); }

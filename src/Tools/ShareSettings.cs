@@ -244,7 +244,17 @@ namespace TweakBench.Tools
         }
 
         public static string ShowArgs(string rule) { return "advfirewall firewall show rule name=" + Cmd.Arg(rule); }
-        public static string DeleteArgs(string rule) { return "advfirewall firewall delete rule name=" + Cmd.Arg(rule); }
+        static string DeleteArgs(string rule, string exe)
+        {
+            return "advfirewall firewall delete rule name=" + Cmd.Arg(rule) + " dir=in program=" + Cmd.Arg(exe)
+                + " protocol=" + (rule == RuleTcp ? "TCP" : "UDP") + " localport=" + ShareNet.Port.ToString(CultureInfo.InvariantCulture);
+        }
+
+        public static bool Any(ISystem sys)
+        {
+            try { return sys.Run(Netsh, ShowArgs(RuleTcp), 15000).Ok || sys.Run(Netsh, ShowArgs(RuleUdp), 15000).Ok; }
+            catch (Exception) { return false; }
+        }
 
         /// <summary>Both rules exist (netsh answers 0 when a rule by that name exists). Read-only.</summary>
         public static bool Exists(ISystem sys)
@@ -256,26 +266,40 @@ namespace TweakBench.Tools
         /// <summary>Replaces both rules so they point at <paramref name="exe"/> (administrator). Returns null, or what went wrong.</summary>
         public static string Allow(ISystem sys, string exe)
         {
+            if (string.IsNullOrWhiteSpace(exe)) return "The program path is missing.";
+            string error;
             try
             {
-                foreach (string rule in new[] { RuleTcp, RuleUdp }) sys.Run(Netsh, DeleteArgs(rule), 15000);
+                foreach (string rule in new[] { RuleTcp, RuleUdp }) sys.Run(Netsh, DeleteArgs(rule, exe), 15000);
                 ProcessResult a = sys.Run(Netsh, AddArgs(RuleTcp, "TCP", exe), 15000);
-                ProcessResult b = sys.Run(Netsh, AddArgs(RuleUdp, "UDP", exe), 15000);
+                ProcessResult b = a.Ok ? sys.Run(Netsh, AddArgs(RuleUdp, "UDP", exe), 15000) : null;
                 if (a.Ok && b.Ok) return null;
                 ProcessResult bad = a.Ok ? b : a;
                 string text = (bad.Combined ?? "").Trim();
-                return "Windows Firewall did not take the rule" + (text.Length > 0 ? ": " + text : " (exit code " + bad.ExitCode + ").");
+                error = "Windows Firewall did not take the rule" + (text.Length > 0 ? ". " + text : " (exit code " + bad.ExitCode + ").");
             }
-            catch (Exception ex) { return ex.Message; }
+            catch (Exception ex) { error = ex.Message; }
+            // A timeout or failure on either command may leave a partial allow rule.
+            return Remove(sys, exe) ? error : error + " Check the remaining rules in Windows Firewall.";
         }
 
-        /// <summary>Removes both rules (administrator). Quiet when they are missing.</summary>
-        public static void Remove(ISystem sys)
+        /// <summary>Remove only this program's inbound sharing rules. Try both even when one fails.</summary>
+        public static bool Remove(ISystem sys, string exe)
         {
+            if (string.IsNullOrWhiteSpace(exe)) return false;
+            bool ok = true;
             foreach (string rule in new[] { RuleTcp, RuleUdp })
             {
-                try { sys.Run(Netsh, DeleteArgs(rule), 15000); } catch (Exception) { }
+                try
+                {
+                    var result = sys.Run(Netsh, DeleteArgs(rule, exe), 15000);
+                    if (result.Ok) continue;
+                    var check = sys.Run(Netsh, ShowArgs(rule), 15000);
+                    if (result.TimedOut || check.TimedOut || check.ExitCode != 1) ok = false;
+                }
+                catch (Exception) { ok = false; }
             }
+            return ok;
         }
 
         public const string PublicNetworksScript = "Get-NetConnectionProfile | Where-Object { $_.NetworkCategory -eq 'Public' } | ForEach-Object { $_.InterfaceAlias }";
@@ -298,11 +322,19 @@ namespace TweakBench.Tools
     {
         public int Pid, Port;
         public string Version = "", ExePath = "", StartedText = "", UpdatedText = "";
-        /// <summary>listening, waiting (the port could not be opened yet), stopped.</summary>
+        /// <summary>listening, waiting (the port could not be opened yet), paused (network policy), stopped.</summary>
         public string State = "listening";
         public string LastError = "", LastAskedBy = "", LastAskedText = "";
         [ScriptIgnore] public DateTime Updated { get { return NetMonitorLog.ParseTime(UpdatedText); } }
         [ScriptIgnore] public DateTime LastAsked { get { return NetMonitorLog.ParseTime(LastAskedText); } }
+
+        public bool Current(string exe, string version, DateTime now)
+        {
+            TimeSpan age = now - Updated;
+            return string.Equals(ExePath, exe, StringComparison.OrdinalIgnoreCase) && Version == version
+                && age >= TimeSpan.Zero && age <= TimeSpan.FromSeconds(3 * ShareAgent.StatusEverySeconds)
+                && (State == "listening" || State == "paused" || State == "waiting");
+        }
 
         public static string FilePath { get { return Path.Combine(SharePaths.Folder, "status.json"); } }
 
@@ -346,6 +378,7 @@ namespace TweakBench.Tools
     /// </summary>
     public static class ShareAgentControl
     {
+        static readonly object SyncGate = new object();
         public const string Argument = "--share-agent", RunValueName = "Tweak Bench Sharing";
         public static string MutexName { get { return @"Local\TweakBench.Sharing" + NetMonitorControl.Suffix(); } }
         public static string QuitEventName { get { return @"Local\TweakBench.Sharing" + NetMonitorControl.Suffix() + ".Quit"; } }
@@ -399,27 +432,49 @@ namespace TweakBench.Tools
             return false;
         }
 
-        /// <summary>On: the sign-in entry points at this exe and this version runs. Off: the entry is removed and the agent stopped.</summary>
-        public static bool Sync(bool want, string appExe, string version, out string error)
+        /// <summary>Only an explicit UI confirmation may create or change a sign-in entry.</summary>
+        public static bool Sync(bool want, string appExe, string version, out string error, bool confirmed = false)
+        {
+            lock (SyncGate) return SyncLocked(want, appExe, version, out error, confirmed);
+        }
+
+        static bool SyncLocked(bool want, string appExe, string version, out string error, bool confirmed)
         {
             error = "";
             try
             {
                 if (!want)
                 {
-                    UnregisterStartup();
-                    if (!Quit(5000)) { error = "Sharing is still closing."; return false; }
-                    return true;
+                    try { UnregisterStartup(); }
+                    catch (Exception ex) { error = "The sign-in entry could not be removed. " + ex.Message; }
+                    if (!Quit(5000)) error = ("Sharing is still closing. " + error).Trim();
+                    return error.Length == 0;
                 }
-                if (!string.Equals(StartupCommand(), Command(appExe), StringComparison.OrdinalIgnoreCase)) RegisterStartup(appExe);
+                if (confirmed && AppSettings.Load().Sharing && !SharePolicy.OptedIn(true, StartupCommand(), appExe)) RegisterStartup(appExe);
+                if (!SharePolicy.SavedConsent(appExe))
+                {
+                    error = "Confirm sharing for this copy of Tweak Bench in Other PCs.";
+                    return false;
+                }
                 if (IsRunning())
                 {
                     var st = ShareAgentStatus.Read();
-                    bool old = st != null && (st.Version != version || (st.ExePath.Length > 0 && !SamePath(st.ExePath, appExe)));
+                    bool old = st != null && (st.Version != version || (!string.IsNullOrEmpty(st.ExePath) && !SamePath(st.ExePath, appExe)));
                     if (!old) return true;
                     if (!Quit(5000)) { error = "The older sharing service did not close. Sign out and in again to update it."; return false; }
                 }
-                return Start(appExe, out error);
+                // Process.Start can succeed even when the child immediately declines to run.
+                DateTime requested = DateTime.Now;
+                if (!Start(appExe, out error)) return false;
+                var wait = Stopwatch.StartNew();
+                while (wait.ElapsedMilliseconds < 5000)
+                {
+                    var st = ShareAgentStatus.Read();
+                    if (st != null && st.Current(appExe, version, DateTime.Now) && st.Updated >= requested.AddMilliseconds(-1) && IsRunning()) return true;
+                    Thread.Sleep(100);
+                }
+                error = "The sharing service did not confirm startup. Check status in Other PCs.";
+                return false;
             }
             catch (Exception ex) { error = ex.Message; return false; }
         }
@@ -466,6 +521,10 @@ namespace TweakBench.Tools
 
         public static int Run(string version)
         {
+            // A stale Run entry, a transferred settings file or the command-line switch alone is insufficient.
+            string exe;
+            using (var process = Process.GetCurrentProcess()) exe = process.MainModule.FileName;
+            if (NormalRights.IsElevated() || !SharePolicy.SavedConsent(exe)) return 1;
             bool created;
             using (Mutex mutex = ShareAgentControl.CreateMutex(out created))
             {
@@ -473,18 +532,18 @@ namespace TweakBench.Tools
                 try
                 {
                     using (EventWaitHandle quit = ShareAgentControl.CreateQuitEvent())
-                        Loop(version, quit);
+                        Loop(version, exe, quit);
                 }
                 finally { try { mutex.ReleaseMutex(); } catch (Exception) { } }
             }
             return 0;
         }
 
-        static void Loop(string version, WaitHandle quit)
+        static void Loop(string version, string exe, WaitHandle quit)
         {
             string folder = SharePaths.Folder;
             var status = new ShareAgentStatus { Pid = Process.GetCurrentProcess().Id, Version = version ?? "", StartedText = NetMonitorLog.Stamp(DateTime.Now), State = "waiting" };
-            try { status.ExePath = Process.GetCurrentProcess().MainModule.FileName; } catch (Exception) { }
+            status.ExePath = exe;
             ISystem sys = new RealSystem();
             object gate = new object();
             ShareSnapshot cached = null;
@@ -493,11 +552,16 @@ namespace TweakBench.Tools
             {
                 lock (gate)
                 {
-                    if (cached != null && DateTime.UtcNow - cachedAt < TimeSpan.FromSeconds(SnapshotSeconds)) return cached;
-                    var engine = new Engine(sys, HistoryStore.ReadOnly(Paths.HistoryFile));
-                    var me = ShareIdentity.Load(folder, engine.MachineId);
-                    cached = ShareSnapshots.Build(engine, Catalog.All, me.Id, Environment.MachineName, version, ShareSnapshots.WindowsText(sys), ShareSnapshots.Hardware(sys));
-                    cachedAt = DateTime.UtcNow;
+                    if (cached == null || DateTime.UtcNow - cachedAt >= TimeSpan.FromSeconds(SnapshotSeconds))
+                    {
+                        var engine = new Engine(sys, HistoryStore.ReadOnly(Paths.HistoryFile));
+                        var me = ShareIdentity.Load(folder, engine.MachineId);
+                        cached = ShareSnapshots.Build(engine, Catalog.All, me.Id, Environment.MachineName, version, ShareSnapshots.WindowsText(sys), ShareSnapshots.Hardware(sys));
+                        cachedAt = DateTime.UtcNow;
+                    }
+                    // Reading the catalog can take time. Check again before returning any data, including cached results.
+                    if (quit.WaitOne(0) || !SharePolicy.SavedConsent(exe)) throw new ShareException("paused", "Sharing is off.");
+                    SharePolicy.RequireNetwork();
                     return cached;
                 }
             };
@@ -508,12 +572,22 @@ namespace TweakBench.Tools
             while (true)
             {
                 DateTime now = DateTime.Now;
-                if (server == null && now >= nextTry)
+                if (!SharePolicy.SavedConsent(exe)) break;
+                string pause = SharePolicy.BlockReason();
+                if (pause != null)
+                {
+                    if (server != null) { server.Dispose(); server = null; }
+                    if (status.State != "paused" || status.LastError != pause) nextStatus = DateTime.MinValue;
+                    status.State = "paused"; status.Port = 0; status.LastError = pause;
+                    nextTry = DateTime.MinValue;
+                }
+                else if (server == null && now >= nextTry)
                 {
                     try
                     {
                         var me = ShareIdentity.Load(folder, Engine.ReadMachineId(sys));
-                        server = new ShareServer(folder, me) { Version = version ?? "", Snapshot = snapshot, Log = ShareLog.Write };
+                        server = new ShareServer(folder, me) { Version = version ?? "", Snapshot = snapshot, Log = ShareLog.Write,
+                            MayRespond = () => !quit.WaitOne(0) && SharePolicy.BlockReason() == null && SharePolicy.SavedConsent(exe) };
                         server.Start(IPAddress.Any, ShareNet.Port, true);
                         status.State = "listening"; status.Port = server.Port; status.LastError = "";
                         nextStatus = DateTime.MinValue;
@@ -535,10 +609,10 @@ namespace TweakBench.Tools
                     try { AtomicFile.WriteAllText(ShareAgentStatus.FilePath, Json.Serialize(status)); } catch (Exception) { }
                     nextStatus = now.AddSeconds(StatusEverySeconds);
                 }
-                if (quit.WaitOne(1000)) break;
+                if (quit.WaitOne(5000)) break;
             }
             if (server != null) server.Dispose();
-            status.State = "stopped";
+            status.State = "stopped"; status.Port = 0;
             status.UpdatedText = NetMonitorLog.Stamp(DateTime.Now);
             try { AtomicFile.WriteAllText(ShareAgentStatus.FilePath, Json.Serialize(status)); } catch (Exception) { }
             ShareLog.Write("Sharing stopped.");

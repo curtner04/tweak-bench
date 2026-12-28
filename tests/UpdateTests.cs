@@ -13,6 +13,7 @@ namespace TweakBench.Tests
         {
             VersionTests(t);
             FolderTests(t);
+            SessionTests(t);
             FeedTests(t);
             InstallerFileTests(t);
             ScriptTests(t);
@@ -42,6 +43,31 @@ namespace TweakBench.Tests
             t.Check(SelfUpdate.IsInstalledFolder(folder.ToLowerInvariant(), folder), "case does not matter");
             t.Check(!SelfUpdate.IsInstalledFolder(@"C:\dev\Windows", folder), "a build folder is not the installed copy");
             t.Check(!SelfUpdate.IsInstalledFolder(folder, null) && !SelfUpdate.IsInstalledFolder(folder, "  "), "not installed: no update");
+            string machine = @"C:\Program Files\Tweak Bench";
+            t.Equal(UpdateScope.CurrentUser, SelfUpdate.ResolveScope(folder, folder, machine), "the current user's copy keeps its own scope");
+            t.Equal(UpdateScope.AllUsers, SelfUpdate.ResolveScope(machine, folder, machine), "a second user installation does not mask the machine copy");
+            t.Equal(UpdateScope.None, SelfUpdate.ResolveScope(@"C:\Build", folder, machine), "a development build is never a target");
+            t.Equal(UpdateScope.Ambiguous, SelfUpdate.ResolveScope(folder, folder, folder + @"\"), "do not guess when both entries point at one path");
+            t.Check(SelfUpdate.LocalPath(folder), "normal absolute path");
+            foreach (string path in new[] { null, "setup.exe", @"\\server\share\TB.exe", @"C:installer.exe", @"C:\logs\..\file.exe", @"C:\logs\file.exe:other" })
+                t.Check(!SelfUpdate.LocalPath(path), "only normal local file paths may enter the handoff");
+        }
+
+        static void SessionTests(T t)
+        {
+            // No live mutex, process, monitor or installer is touched.
+            t.Equal<string>(null, SelfUpdate.UpdateBlocker(false, false, false, false, () => false), "an idle session may update");
+            t.Check(SelfUpdate.UpdateBlocker(true, false, false, false, () => false).Contains("Network health"), "show where to finish monitoring");
+            t.Check(SelfUpdate.UpdateBlocker(false, true, false, false, () => false).Contains("Timeline"), "show where to finish recording");
+            t.Check(SelfUpdate.UpdateBlocker(false, false, true, false, () => false).Contains("Other PCs"), "show where to finish sharing");
+            t.Check(SelfUpdate.UpdateBlocker(false, false, false, true, () => false).Contains("System & desktop"), "protect the notification helper");
+            bool inspected = false;
+            string all = SelfUpdate.UpdateBlocker(true, true, true, true, () => { inspected = true; return false; });
+            t.Check(!inspected && all.Contains("Network health") && all.Contains("Timeline") && all.Contains("Other PCs") && all.Contains("System & desktop"),
+                "show all active controls without touching an active session");
+            t.Check(SelfUpdate.UpdateBlocker(false, false, false, false, () => true).Contains("other Windows sessions"), "wait for other copies and sessions");
+            t.Check(SelfUpdate.UpdateBlocker(false, false, false, false, () => { throw new IOException(); }).Contains("could not confirm"),
+                "defer if the worker check cannot run");
         }
 
         static string Fixture(byte[] bytes)
@@ -105,27 +131,43 @@ namespace TweakBench.Tests
             string script = SelfUpdate.BuildScript(4321, @"C:\Users\O'Neil\AppData\Local\Temp\Tweak Bench update\TB-Setup-1.11.0.exe",
                 @"C:\Users\O'Neil\AppData\Local\Programs\Tweak Bench\Tweak Bench.exe", offer, @"C:\logs\update-result.txt", @"C:\logs\update-install.log");
             t.Check(script.Contains("Get-Process -Id 4321") && script.Contains("$deadline"), "waits for Tweak Bench to close first");
-            t.Check(script.Contains("Administrator)) { exit 1 }"), "the finisher refuses elevated installation");
-            t.Check(script.Contains("Read', 'Read'") && script.Contains("ComputeHash($file)") && script.Contains(offer.Sha256)
-                && script.IndexOf("ComputeHash($file)", StringComparison.Ordinal) < script.IndexOf("Start-Process", StringComparison.Ordinal),
-                "recheck the digest under a read lock before the first launch");
-            t.Check(!script.Contains("\""), "the embedded command cannot terminate its quoted argument");
-            t.Check(script.Contains("/VERYSILENT") && script.Contains("/SUPPRESSMSGBOXES") && script.Contains("/NORESTART"), "the installer runs silently and never restarts the PC");
             t.Check(script.Contains("/LOG=") && script.Contains(@"C:\logs\update-install.log"), "the installer writes a log");
             t.Check(script.Contains("'C:\\Users\\O''Neil\\AppData\\Local\\Programs\\Tweak Bench\\Tweak Bench.exe'"), "paths with an apostrophe are quoted");
-            t.Check(script.IndexOf("Start-Process -FilePath 'C:\\Users\\O''Neil\\AppData\\Local\\Programs", StringComparison.Ordinal) > script.IndexOf("-Wait -PassThru", StringComparison.Ordinal), "Tweak Bench opens again after the installer finished");
             t.Check(script.Contains("'1.11.0|' + $code"), "the result file records the version and exit code");
-            t.Check(!script.Contains("/ALLUSERS") && !script.Contains("explorer.exe"), "a per-user update stays per-user");
+            t.Check(script.Contains("/CURRENTUSER") && !script.Contains("/ALLUSERS") && !script.Contains("runas") && script.Contains("UseShellExecute = $false"),
+                "a per-user update stays per-user");
 
-            // Installed for all users: runs elevated, asks the installer for all users, reopens the app through Explorer.
+            // Only the all-users installer requests elevation. The caller retains the signed-in user's normal rights.
             string machine = SelfUpdate.BuildScript(4321, @"C:\Users\Sam\AppData\Local\Temp\Tweak Bench update\TB-Setup-1.11.0.exe",
                 @"C:\Program Files\Tweak Bench\Tweak Bench.exe", offer, @"C:\logs\update-result.txt", @"C:\logs\update-install.log", true);
-            t.Check(!machine.Contains("IsInRole"), "an all-users update may run elevated");
-            t.Check(machine.Contains("/ALLUSERS /LOG="), "the installer is asked for the all-users install");
-            t.Check(machine.Contains("Join-Path $env:SystemRoot 'explorer.exe'") && machine.Contains("'C:\\Program Files\\Tweak Bench\\Tweak Bench.exe'")
-                && machine.IndexOf("explorer.exe", StringComparison.Ordinal) > machine.IndexOf("-Wait -PassThru", StringComparison.Ordinal), "the app reopens as the signed-in user after the installer");
-            t.Check(!machine.Contains("\""), "the all-users command cannot terminate its quoted argument either");
-            t.Check(machine.Contains("Get-Process -Id 4321") && machine.Contains("ComputeHash($file)"), "the all-users finisher still waits and verifies");
+            t.Check(machine.Contains("/ALLUSERS") && !machine.Contains("/CURRENTUSER") && machine.Contains("$start.FileName = $setup") &&
+                machine.Contains("$start.Verb = 'runas'") && machine.Contains("UseShellExecute = $true"), "only the machine installer asks for administrator rights");
+            t.Check(!machine.Contains("/LOG=") && !machine.Contains("update-install.log") && machine.Contains("'|all'"),
+                "never give the elevated installer a writable log path in another account");
+            t.Check(machine.Contains("1223") && machine.Contains("$code = -5"), "report a declined Windows approval");
+            foreach (string body in new[] { script, machine })
+            {
+                int start = body.IndexOf("[Diagnostics.Process]::Start($start)", StringComparison.Ordinal);
+                int digest = body.IndexOf("ComputeHash($file)", StringComparison.Ordinal);
+                int wait = body.IndexOf("$p.WaitForExit()", StringComparison.Ordinal);
+                t.Check(body.Contains("Administrator)) { exit 1 }") && body.Contains("Get-Process -Id 4321"), "the finisher requires standard rights and waits for the old app");
+                t.Check(body.Contains("Read', 'Read'") && body.Contains("ReparsePoint") && body.Contains("$file.Length -ne 307200") &&
+                    body.Contains(offer.Sha256) && digest > 0 && start > digest && wait > start && body.IndexOf("$file.Dispose()", StringComparison.Ordinal) > wait,
+                    "check the file and keep it read-locked until the installer finishes");
+                foreach (string name in new[] { "Tweak Bench", "Tweak Bench Notifications" })
+                {
+                    int worker = body.IndexOf("GetProcessesByName('" + name + "')", StringComparison.Ordinal);
+                    t.Check(worker > digest && worker < start, "check for background work again just before setup");
+                }
+                t.Check(!body.Contains("\""), "the embedded command cannot terminate its quoted argument");
+                t.Check(body.Contains("/VERYSILENT") && body.Contains("/SUPPRESSMSGBOXES") && body.Contains("/NORESTART ") &&
+                    body.Contains("/NOCLOSEAPPLICATIONS") && !body.Contains("/CLOSEAPPLICATIONS") && !body.Contains("Stop-Process"),
+                    "do not request restarts or interrupt other applications");
+                t.Check(body.IndexOf("Start-Process -FilePath", StringComparison.Ordinal) > wait && body.Contains("'--no-elevate'") && !body.Contains("explorer.exe"),
+                    "reopen directly as the standard user after setup finishes");
+            }
+            t.Throws<ArgumentException>(() => SelfUpdate.BuildScript(4321, @"\\server\share\setup.exe", @"C:\app\Tweak Bench.exe", offer,
+                @"C:\logs\update-result.txt", @"C:\logs\update-install.log", true), "no network installer handoff");
         }
 
         static void ResultTests(T t)
@@ -141,6 +183,16 @@ namespace TweakBench.Tests
             t.Check(failed && m.Contains("could not be started"), "installer that never started");
             m = SelfUpdate.DescribeResult("1.11.0|-3", "1.10.0", "log", out failed);
             t.Check(failed && m.Contains("verified"), "late integrity failure is reported");
+            m = SelfUpdate.DescribeResult("1.11.0|-4|all", "1.10.0", "log", out failed);
+            t.Check(failed && m.Contains("other Tweak Bench tasks"), "late worker startup leaves the update deferred");
+            m = SelfUpdate.DescribeResult("1.11.0|-5|all", "1.10.0", "log", out failed);
+            t.Check(failed && m.Contains("approval was canceled"), "explain a declined machine install");
+            m = SelfUpdate.DescribeResult("1.11.0|5|all", "1.10.0", "missing.log", out failed);
+            t.Check(failed && !m.Contains("missing.log") && m.Contains("code 5"), "machine failure does not promise a per-user log");
+            m = SelfUpdate.DescribeResult("1.11.0|0|all", "1.11.0", "log", out failed);
+            t.Check(!failed && m.Contains("updated"), "successful machine install");
+            SelfUpdate.DescribeResult("1.11.0|0|unexpected", "1.11.0", "log", out failed);
+            t.Check(failed, "reject arbitrary result suffixes");
             SelfUpdate.DescribeResult("bad|0", "1.10.0", "log", out failed);
             t.Check(failed, "a malformed update result cannot claim success");
             t.Equal<string>(null, SelfUpdate.DescribeResult("  ", "1.10.0", "log", out failed), "nothing to report");

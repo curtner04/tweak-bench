@@ -60,6 +60,7 @@ namespace TweakBench.Tools
         public List<DiagCheck> Checks = new List<DiagCheck>();
         /// <summary>Guided fixes for what was found (network check and bufferbloat test), most useful first.</summary>
         public List<DiagGuide> Guides = new List<DiagGuide>();
+        public NetworkSummary Network;
 
         public int Count(CheckStatus s) { return Checks.Count(c => c.Status == s); }
 

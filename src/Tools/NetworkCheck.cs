@@ -44,7 +44,7 @@ namespace TweakBench.Tools
 
         public const int PingCount = 40, PingIntervalMs = 250;
 
-        public static DiagReport Run(int logDays, Action<string, int> progress, CancellationToken ct)
+        public static DiagReport Run(int logDays, Action<string, int> progress, CancellationToken ct, bool detailed = true)
         {
             var r = new DiagReport { Started = DateTime.Now };
             var watch = Stopwatch.StartNew();
@@ -53,24 +53,24 @@ namespace TweakBench.Tools
 
             progress("Finding the active connection", 2);
             m.Path = NetProbe.ActivePath();
-            if (m.Path != null && m.Path.Wireless) m.Wifi = NetProbe.Wifi(m.Path.AdapterId, true);
+            if (m.Path != null && m.Path.Wireless) m.Wifi = NetProbe.Wifi(m.Path.AdapterId, detailed);
             long errorsBefore = m.Path == null ? -1 : NetProbe.ErrorCount(m.Path.AdapterId);
             if (m.Path != null) m.Adapter = AdapterSettings.Read(m.Path.AdapterId);
 
             if (m.Path != null && !ct.IsCancellationRequested)
             {
-                progress("Pinging the router and the internet (" + PingCount * PingIntervalMs / 1000 + " seconds)", 10);
+                progress("Checking your connection and opening a test page…", 10);
                 var router = Task.Run(() => NetProbe.PingSeries(m.Path.Gateway, "Router", PingCount, PingIntervalMs, 1000, ct));
                 var cf = Task.Run(() => NetProbe.PingSeries(NetProbe.Cloudflare, "Cloudflare (1.1.1.1)", PingCount, PingIntervalMs, 1000, ct));
                 var gg = Task.Run(() => NetProbe.PingSeries(NetProbe.Google, "Google (8.8.8.8)", PingCount, PingIntervalMs, 1000, ct));
                 var dns = Task.Run(() => m.Path.Dns.Take(4).Select(s => NetProbe.QueryDns(s, NetProbe.DnsTestName, 3000)).ToList());
-                var web = Task.Run(() => { double ms; string err; string res = NetProbe.WebTest(8000, out ms, out err); m.WebMs = ms; m.WebError = err; return res; });
-                var hops = Task.Run(() => NetProbe.TraceHops(NetProbe.Cloudflare, 5, 3, ct));
-                var wan = Task.Run(() => { string err; var addr = NetProbe.RouterWanAddress(m.Path.Gateway, 2500, out err); m.RouterWanError = err; return addr; });
+                var web = Task.Run(() => { double ms; string err; string res = NetProbe.WebTest(8000, out ms, out err, ct); m.WebMs = ms; m.WebError = err; return res; });
+                var hops = Task.Run(() => detailed ? NetProbe.TraceHops(NetProbe.Cloudflare, 5, 3, ct) : null);
+                var wan = Task.Run(() => { if (!detailed) return null; string err; var addr = NetProbe.RouterWanAddress(m.Path.Gateway, 2500, out err); m.RouterWanError = err; return addr; });
                 Task.WaitAll(new Task[] { router, cf, gg, dns, web, hops, wan });
                 m.Hops = hops.Result;
                 m.RouterWan = wan.Result;
-                if (!ct.IsCancellationRequested)
+                if (detailed && !ct.IsCancellationRequested)
                 {
                     progress("Reading the router's status pages", 70);
                     var targets = GatewayReader.Targets(m.Path, m.Hops);
@@ -79,7 +79,7 @@ namespace TweakBench.Tools
                     m.Gateways = reads.Where(t => t.Status == TaskStatus.RanToCompletion).Select(t => t.Result).ToList();
                 }
                 m.Router = router.Result; m.Cloudflare = cf.Result; m.Google = gg.Result; m.Dns = dns.Result; m.Web = web.Result;
-                if (m.Path.Wireless) m.Wifi = NetProbe.Wifi(m.Path.AdapterId, true) ?? m.Wifi;   // fresh signal after the pings
+                if (m.Path.Wireless) m.Wifi = NetProbe.Wifi(m.Path.AdapterId, detailed) ?? m.Wifi;   // fresh signal after the pings
                 long errorsAfter = NetProbe.ErrorCount(m.Path.AdapterId);
                 if (errorsBefore >= 0 && errorsAfter >= 0) m.NewErrors = errorsAfter - errorsBefore;
             }
@@ -87,7 +87,7 @@ namespace TweakBench.Tools
 
             if (!ct.IsCancellationRequested)
             {
-                progress("Reading Windows' network events (" + logDays + " days)", 80);
+                progress("Looking for recent interruptions…", 80);
                 DateTime now = DateTime.Now, from = now.AddDays(-logDays);
                 try
                 {
@@ -112,6 +112,7 @@ namespace TweakBench.Tools
             var order = r.Checks.Select(c => c.Area).Distinct().ToList();
             r.Checks = r.Checks.OrderBy(c => order.IndexOf(c.Area)).ThenBy(c => c.Status).ToList();
             if (!r.Cancelled) r.Guides = NetFixes.Suggest(r.Checks, m, m.Adapter, DateTime.Now);
+            r.Network = NetworkSummary.Check(m, r);
             return r;
         }
 
@@ -162,17 +163,18 @@ namespace TweakBench.Tools
             bool netBad = internet.Status <= CheckStatus.Warning;
             bool dnsBad = dns.Status <= CheckStatus.Warning;
 
+            if (m.Web == "portal" && web != null) return c.Set(web.Status, web.Summary);
             if (!internetUp && routerSilent)
             {
-                c.Set(CheckStatus.Problem, m.Path.Wireless ? "Your PC is on Wi-Fi but cannot reach the router, so nothing beyond it works." : "Your PC cannot reach the router, so nothing beyond it works.");
-                c.Advice.Add("Restart the router (unplug it for 30 seconds). If other devices are fine, turn this PC's " + (m.Path.Wireless ? "Wi-Fi" : "network adapter") + " off and on, or use Repair & tools > Reset network.");
+                c.Set(CheckStatus.Problem, m.Path.Wireless ? "This PC is on Wi-Fi but cannot reach the router or test sites in this check." : "This PC cannot reach the router or test sites in this check.");
+                c.Advice.Add("Check another device on the same network before changing settings. Some networks block these tests.");
                 return c;
             }
             if (!internetUp)
             {
-                c.Set(CheckStatus.Problem, m.Path.Gateway != null && !routerSilent
-                    ? "The router answers, but nothing on the internet does: the problem is at the modem or your internet provider."
-                    : "Nothing on the internet answers.");
+                c.Set(CheckStatus.Problem, m.Path.Gateway != null && AnyAnswered(m.Router)
+                    ? "The router answered. The test sites did not respond. A modem or provider problem is possible."
+                    : "The internet tests did not get a response.");
                 c.Advice.Add("Look at the modem's lights, restart the modem and router, and check your provider's status page. If it keeps happening, turn on the drop monitor so you have times to give the provider.");
                 return c;
             }
@@ -184,7 +186,7 @@ namespace TweakBench.Tools
             }
             if (netBad && !routerBad)
             {
-                c.Set(internet.Status, "Your PC and router are fine; the delays or losses start beyond the router (modem or internet provider).");
+                c.Set(internet.Status, "The internet tests showed delays or losses. The trouble may be beyond the router.");
                 c.Advice.Add("This is usually busy or failing equipment at the provider, or other devices filling your connection (uploads, cloud backup, game downloads). Check at a quiet time, and turn on the drop monitor to record when it happens.");
                 return c;
             }
@@ -195,7 +197,7 @@ namespace TweakBench.Tools
             }
             if (dnsBad)
             {
-                c.Set(dns.Status, "The connection is fine, but name lookups (DNS) are slow or failing, which makes websites slow to start loading.");
+                c.Set(dns.Status, "Direct name lookups (DNS) were slow or incomplete. Browsers can use a different service.");
                 c.Advice.Add("Switch DNS to Cloudflare or Google on the Network page (it can be undone).");
                 return c;
             }
@@ -204,7 +206,9 @@ namespace TweakBench.Tools
                 c.Set(web.Status, web.Summary);
                 return c;
             }
-            c.Set(CheckStatus.Good, "No trouble found: the router, the internet and DNS all answered quickly and reliably during the test.");
+            if (internet.Status == CheckStatus.Skipped || web == null)
+                return c.Set(CheckStatus.Info, "Only part of the connection could be tested.");
+            c.Set(CheckStatus.Good, "The internet responded during this check.");
             c.Details.Add("Short drops can still happen between checks. If you notice them, turn on the drop monitor below.");
             return c;
         }
@@ -254,6 +258,7 @@ namespace TweakBench.Tools
             string band = w.Band;
             c.Name = "Wi-Fi: " + (w.Ssid.Length > 0 ? w.Ssid : w.Profile);
             int dbm = w.Dbm;
+            if (dbm == 0) return c.Set(CheckStatus.Skipped, "Windows did not report the Wi-Fi signal strength.");
             string strength = dbm >= -60 ? "strong" : dbm >= -67 ? "good" : dbm >= -75 ? "fair" : "weak";
             c.Set(dbm >= -67 ? CheckStatus.Good : dbm >= -75 ? CheckStatus.Warning : CheckStatus.Problem,
                 "Signal " + strength + " (" + w.Quality + "%, " + dbm + " dBm)" + (band.Length > 0 ? " on " + band : "") + (w.Channel > 0 ? ", channel " + w.Channel : "") + ".");
@@ -285,10 +290,10 @@ namespace TweakBench.Tools
             return c;
         }
 
-        static DiagCheck RouterCheck(NetMeasurements m, bool internetUp)
+        internal static DiagCheck RouterCheck(NetMeasurements m, bool internetUp)
         {
             var s = m.Router;
-            if (s == null || m.Path.Gateway == null) return null;
+            if (s == null || s.Sent == 0 || m.Path.Gateway == null) return null;
             var c = new DiagCheck(RouterArea, "Router (" + m.Path.Gateway + ")");
             Describe(c, s);
             if (s.AllLost)
@@ -386,7 +391,7 @@ namespace TweakBench.Tools
             return NetProbe.IsPrivate(a) ? "private" : NetProbe.IsCarrierNat(a) ? "provider's shared address" : "public";
         }
 
-        static DiagCheck InternetCheck(NetMeasurements m, bool internetUp)
+        internal static DiagCheck InternetCheck(NetMeasurements m, bool internetUp)
         {
             var c = new DiagCheck(Internet, "Internet");
             var both = new[] { m.Cloudflare, m.Google }.Where(x => x != null && x.Sent > 0).ToList();
@@ -395,7 +400,8 @@ namespace TweakBench.Tools
             if (both.Count == 0) return c.Set(CheckStatus.Skipped, "Not tested.");
             if (!internetUp) return c.Set(CheckStatus.Problem, "Nothing on the internet answered.");
             // The better of the two: one service can be slow or filter pings without it being your connection's fault.
-            var best = both.Where(s => !s.AllLost).OrderBy(s => s.LossPct).ThenBy(s => s.Median).First();
+            var best = both.Where(s => !s.AllLost).OrderBy(s => s.LossPct).ThenBy(s => s.Median).FirstOrDefault();
+            if (best == null) return c.Set(CheckStatus.Skipped, "The web test worked, but neither timing service answered. This network may filter pings.");
             double routerMedian = m.Router != null && !m.Router.AllLost ? m.Router.Median : 0;
             if (best.LossPct >= 5) c.Set(CheckStatus.Problem, Pct(best.LossPct) + " of pings to the internet were lost.");
             else if (best.LossPct >= 1) c.Set(CheckStatus.Warning, Pct(best.LossPct) + " of pings to the internet were lost.");
@@ -410,7 +416,7 @@ namespace TweakBench.Tools
             return c;
         }
 
-        static DiagCheck DnsCheck(NetMeasurements m, bool internetUp)
+        internal static DiagCheck DnsCheck(NetMeasurements m, bool internetUp)
         {
             var c = new DiagCheck(DnsArea, "Name lookups (DNS)");
             if (m.Dns.Count == 0) return c.Set(CheckStatus.Warning, "No DNS servers are set for this connection.");
@@ -418,7 +424,7 @@ namespace TweakBench.Tools
             var ok = m.Dns.Where(d => d.Answered).ToList();
             if (ok.Count == 0)
             {
-                c.Set(internetUp ? CheckStatus.Problem : CheckStatus.Warning, internetUp ? "None of the DNS servers answered, so websites cannot be found by name." : "None of the DNS servers answered (expected while the internet is down).");
+                c.Set(internetUp ? CheckStatus.Problem : CheckStatus.Warning, internetUp ? "No DNS server answered the direct test. Browsers may use another service." : "None of the DNS servers answered (expected while the internet is down).");
                 if (internetUp) c.Advice.Add("Switch DNS to Cloudflare or Google on the Network page (it can be undone). If the DNS server is your router, restarting the router often fixes it.");
                 return c;
             }
@@ -511,6 +517,7 @@ namespace TweakBench.Tools
             r.Checks = r.Checks.OrderBy(c => order.IndexOf(c.Area)).ThenBy(c => c.Status).ToList();
             m.Adapter = new AdapterSettings { Description = "Intel(R) Wi-Fi 6E AX211 160MHz", DriverVersion = "22.110.1.1", DriverProvider = "Intel", DriverDate = now.AddYears(-3), WindowsMayTurnOff = true };
             r.Guides = NetFixes.Suggest(r.Checks, m, m.Adapter, now);
+            r.Network = NetworkSummary.Check(m, r);
             return r;
         }
 

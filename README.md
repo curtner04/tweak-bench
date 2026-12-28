@@ -20,6 +20,11 @@ the version, exact byte count and SHA-256 checksum in the [release record](https
 The record and installer both come from the same GitHub repository. A checksum verifies consistency with that record.
 It does not establish the identity of a Windows publisher.
 
+From 1.25.0, updates pause for a running monitor, recorder, sharing, notification helper or another Tweak Bench session.
+When you are ready, stop the named task yourself and retry. Re-enable it afterwards if needed. The updater checks the
+installation scope again and rechecks the file before launching it. The helper runs with standard rights. An all-users
+installation asks for administrator approval for setup itself.
+
 ## How it works
 
 1. **See what is set.** Every tweak is a card with a plain title, one sentence on what it does, a "Why" line, a risk badge
@@ -50,6 +55,10 @@ No automatic upload occurs. The file omits account and PC names, paths, raw valu
 be sensitive, so review it before sharing. Snapshots are for comparison. Use a saved profile to reapply settings.
 For a before and after comparison, capture the same PC, Windows account, access level and app version.
 In 1.19.1, History checks the desktop account before export and Undo. If verification fails, reopen as the signed-in user.
+From 1.25.0, newly recorded changes include the Windows account ID in local History. Personal values can be
+restored automatically only for that account on the same PC. For an older entry with only a matching account name,
+use **History → Review old Undo…** for that single change. Review the saved values and choose No if you are unsure.
+A name match cannot establish who used the account. Only import configuration archives from a source you trust.
 
 ### What the X button does
 
@@ -78,7 +87,7 @@ Use **⋯ → Exit Tweak Bench** or right-click the tray icon and choose **Exit 
 | Windows features | Windows Sandbox, Hyper-V, WSL, .NET 3.5, SMB 1.0 and other optional features, enabled or disabled with DISM (no automatic restart) |
 | Repair & tools | System File Checker, DISM repair and clean-up, Windows Update reset, network reset, DNS flush, temporary file review, restore point, File Explorer restart, and 27 classic Windows tools |
 | Event viewer | What Windows logged, in plain words: "What matters" (crashes, freezes, restarts that did not come back, hardware, graphics, disk and app problems, each explained with a likely cause and what to do), start-ups and shutdowns, and every event with filters |
-| Network health | Check my network: Wi-Fi signal and channel, router, internet and DNS tested separately, with where the trouble is and what to do, plus Windows' record of recent drops. Drop monitor: logs every drop and blip in the background with its likely cause, and compares before and after changes you mark. Double NAT check |
+| Network health | Check my internet gives a short result and a next step. Expand Technical details for individual tests. Optional interruption monitoring, router diagnostics and heavy-use tests |
 | Diagnostics | Run diagnostic: graphics card (device status, NVIDIA sensors, driver resets and Xid errors), memory and processor load tests, drive health, battery wear, device problems and stability. Watch while you play: samples an NVIDIA card every second under load |
 | What's using my PC | Right now: apps (their processes added up) by processor, graphics card and memory use, with each card's power, plain findings and an End button. Timeline: an optional background recorder notes card power every second and the busiest apps every 5 seconds, so after a UPS alarm or a freeze you can look back at what ran; kept 30 days by default |
 | Motherboard | A picture of your own board: what is in each slot, which drive sockets are free, and what a new drive would do to the graphics cards' lanes (read-only preview). Beside it, the USB ports on the back with each device's speed and the port's, and "Identify a port" to correct a place. Drawn for the ASUS ROG CROSSHAIR X870E HERO; other boards get a list |
@@ -131,16 +140,21 @@ processor, graphics or memory to `%LOCALAPPDATA%\Tweak Bench\logs\resources\reso
 
 ## Network health
 
-**Network health** (under Tools) has two parts. Nothing in Windows is changed by either.
+Choose **Tools → Network health → Check my internet**. You’ll get a dated result and one thing to try.
+Check again while a problem is happening. A successful check can miss trouble that comes and goes.
 
-- **Check my network** (about 15 seconds) tests each step to the internet on its own: this PC's adapter (link speed, errors, VPN),
-  the Wi-Fi link (signal, band, channel, neighbours on the channel, a 5 GHz twin of a 2.4 GHz network), the router, the internet
-  (1.1.1.1 and 8.8.8.8: loss, typical and worst times, jitter), each DNS server (asked directly, past the Windows cache) and Windows'
-  connection test page (sign-in pages and filtering proxies). It then says where the trouble is: this PC or its Wi-Fi, the router,
-  the modem or internet provider, or DNS. It also reads the last 7 days of Windows' network events: Wi-Fi disconnects with
-  Windows' reason (not counting sleep, shutdown or your own disconnects), cable link loss, adapter resets, DNS timeouts, IP address
-  conflicts and failed DHCP. Since Windows 11 24H2, Windows shares Wi-Fi signal details only with apps allowed to use the location
-  (Settings > Privacy & security > Location > Let desktop apps access your location); Tweak Bench does not use the location.
+- **Copy summary** uses fixed explanations and simple readings. It leaves out names, addresses, router details, apps and notes.
+  **Technical details** contains individual tests and suggestions. Its **Copy full report** button asks first. Review the text
+  before sharing. The full report can identify your network, computer activity and equipment.
+- **Check my internet** takes about 15 seconds. It checks your adapter, Wi-Fi signal when available, router, internet response
+  (Cloudflare and Google), configured DNS servers, Microsoft’s test page and recent Windows network events. It reads the last
+  seven days of available history, including monitor records when present. It changes no settings. A missing signal reading can
+  mean Windows did not share Wi-Fi details. Internet timing checks can be blocked even when the web page opens.
+- **Advanced tests and settings → Detailed network check** also looks for nearby Wi-Fi networks, traces the route, requests
+  router address information and reads available router status pages. Run it only on networks you are authorized to check.
+  The existing command-line check still runs this detailed version.
+- **Does your internet cut out? → Watch for interruptions** is optional. Choose a time range and **Show drop report** to review
+  recorded problems. Only time spent monitoring is covered. Expand **Technical details** for charts.
 - **Drop monitor** runs `"Tweak Bench.exe" --net-monitor` in the background: no window, no administrator rights, one copy, started at
   sign-in by a `Tweak Bench Network Monitor` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Every second it
   pings the router, 1.1.1.1 and 8.8.8.8 and reads the adapter and Wi-Fi state; every 30 seconds it asks the DNS server. A drop
@@ -153,10 +167,10 @@ processor, graphics or memory to `%LOCALAPPDATA%\Tweak Bench\logs\resources\reso
   activity** chart (download speed and new connections by app, drops in red) and flag drops that followed a spike, naming the busiest
   app, for example a browser opening hundreds of tabs at once. Switch the monitor off and the sign-in value is removed and the monitor stops. Its files are in
   `%LOCALAPPDATA%\Tweak Bench\logs\network` (`drops.jsonl`, one `minutes-<date>.jsonl` per day, `status.json`), on this PC only.
-- **Double NAT**: the check also traces the first routers on the way and warns when two routers in your home both translate
+- **Double NAT**: the detailed check traces the first routers on the way and warns when two routers in your home both translate
   addresses (for example the provider's gateway plus your own router), which doubles the connection tables that can overflow and
   breaks port forwarding. It explains bridge mode / IP passthrough.
-- **Gateway status**: the check also reads the router's (and a provider gateway's) status pages without signing in. AT&T gateways
+- **Gateway status**: the detailed check reads the router's (and a provider gateway's) status pages without signing in. AT&T gateways
   give their model, restarts, connection table use and event log; for other makes it says where their log is.
 - **Suggested fixes**: after the check, step-by-step fixes for common problems it found (double NAT, a weak or 2.4 GHz Wi-Fi
   link, a crowded channel, a slow cable link, adapter power saving, an old driver, slow DNS, a provider line problem, bufferbloat),
@@ -166,7 +180,7 @@ processor, graphics or memory to `%LOCALAPPDATA%\Tweak Bench\logs\resources\reso
   the router missed too, and charts them.
 - **Notifications** (tick them on the monitor card): when the connection drops for 10 seconds and when it is back, and for patterns
   (repeated drops, frequent blips, a drop right after heavy activity). They pause by themselves when the connection keeps flapping.
-- **Stress tests**: **Bufferbloat test** (about 25 seconds, a few hundred MB from Cloudflare's speed test) grades how much the
+- **Stress tests** require confirmation. **Bufferbloat test** (about 25 seconds, potentially hundreds of MB or more from Cloudflare’s speed test) grades how much the
   connection slows down when a download or upload fills it. **Connection burst test** opens hundreds of connections at once, like a
   browser restoring many tabs, and shows whether the router or the line beyond it gives up.
 - **Before and after**: **Mark a change…** notes something you changed (a new router, a setting, a cable) with its time; the drop
@@ -248,15 +262,23 @@ restart, elevation or transfer and leaves the window open.
 ### Copying settings from another PC on the network
 
 **Other PCs** (under Tools) finds Tweak Bench on your other PCs on the same network. On the PC whose settings you want, turn on
-**Let my paired PCs see this PC's settings** and press **Pair a new PC** to show a 6-digit code. On the PC you are setting up, find that
+**Let my paired PCs see this PC's settings**, wait for it to show that it is listening, then press **Pair a new PC**
+to show a 6-digit code. On the PC you are setting up, press **Search network**, find that
 PC under **On this network**, press **Pair** and type the code. Then **Compare settings** lists every setting that differs, with a tick
 for each: the ones changed with Tweak Bench on the other PC start ticked, Windows' own defaults there and settings that depend on the
 PC itself (power plans, hibernate, USB power saving, GPU scheduling, the print spooler) do not, and GPU power limits are shown but
 never copied. **Review & apply** goes through the usual review, and **Save as profile** keeps the ticked settings as a normal profile.
 
-Sharing runs a small background service (`Tweak Bench.exe --share-agent`, normal rights, starts at sign-in, port 47630 on the local
-network only) that only answers PCs paired with a code, and only says which settings are on; nothing on the network can change a PC.
-It needs a Windows Firewall rule (added when you turn sharing on with administrator rights) and a network set to Private.
+Sharing starts a background service at sign-in with standard rights. From 1.25.0 it needs both the saved preference
+and the local sign-in entry for this copy. Confirm again in Other PCs after moving the app. A configuration transfer alone
+does not grant permission. You can turn sharing off and still request settings from another PC that shares its own.
+
+Search and sharing require trusted Private or Domain networks and Windows Firewall. An active Public network, a disabled
+firewall on an active profile, or a failed check pauses sharing. It resumes when conditions allow. Select **Check status**
+after a network change. Inbound Windows Firewall rules are for this executable, the local subnet and TCP/UDP port 47630
+on Private and Domain networks. Adding or removing them requires administrator rights. Check any warning about rules left
+behind. Discovery can reveal your PC name, sharing ID, app version and pairing status. Paired PCs can also see your Windows
+version, tweak states, settings previously touched by Tweak Bench and GPU power limits. No changes can be applied remotely.
 
 ## Safety
 
@@ -278,7 +300,7 @@ It needs a Windows Firewall rule (added when you turn sharing on with administra
 | `--audit [file]` | Read-only report of every tweak's state on this PC |
 | `--apply-profile <profile.json> --scope machine\|user [--dry-run] [--report <file.json>]` | Applies a saved profile with no window (see below) |
 | `--motherboard [file]` | What is in each motherboard slot and rear USB port, as text (read-only, no serial numbers; exit code 2 when something could not be read) |
-| `--network-check [file]` | Network health check as text (read-only; exit code 2 when a problem was found) |
+| `--network-check [file]` | Detailed network check as text, including router information. Review before sharing. Exit code 2 when a problem was found |
 | `--network-report [--days N] [--all] [file]` | What the drop monitor recorded, with likely causes; from the latest fresh start unless `--all` |
 | `--network-bufferbloat [file]` / `--network-burst [N] [file]` | The stress tests as text (they send real traffic; exit code 2 on a problem) |
 | `--network-mark ["what changed"] [--at "<date time>"] [--fresh]` | Marks a change for the before-and-after comparison (`--fresh` also starts fresh); lists the marks |

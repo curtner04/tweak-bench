@@ -50,6 +50,7 @@ namespace TweakBench.Core
         }
 
         public bool IsElevated { get; set; }
+        public string UserSid { get; set; } = "S-1-5-21-101-202-303-1001";
         public int Build { get; set; }
         public string Edition { get; set; }
 

@@ -292,6 +292,7 @@ namespace TweakBench.Tests
             public readonly List<string> Commands = new List<string>();
             public ReadOnlySystem(MemorySystem inner) { this.inner = inner; }
             public bool IsElevated { get { return inner.IsElevated; } }
+            public string UserSid { get { return inner.UserSid; } }
             public int Build { get { return inner.Build; } }
             public string Edition { get { return inner.Edition; } }
             public RegData ReadValue(Hive hive, string path, string name) { return inner.ReadValue(hive, path, name); }
