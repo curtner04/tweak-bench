@@ -60,7 +60,7 @@ namespace TweakBench.Tools
         {
             if (Retested.HasValue && !FromLogs) return "Tested again at " + Retested.Value.ToString("t", CultureInfo.CurrentCulture) + (Before.Length == 0 ? "." : ". Before: " + Before + "." + (Metric.Length > 0 ? " Now: " + Metric + "." : ""));
             if (FromLogs && LastSeen.HasValue)
-                return LastSeen.Value >= started ? "From Windows' records. It happened during this run." : "From Windows' records, not this run's tests. Last on " + EventAnalyzer.When(LastSeen.Value, null, started) + ".";
+                return LastSeen.Value >= started ? "From Windows' records. It happened during this run." : "From Windows' records, not this run's tests. Last at " + EventAnalyzer.When(LastSeen.Value, null, started) + ".";
             return "";
         }
     }
@@ -668,7 +668,7 @@ namespace TweakBench.Tools
             if (hw.Count > 0) g.Kind = "hardware";
             var seen = resets.Concat(nv).Concat(live).Select(e => e.Time).ToList();
             if (seen.Count > 0) g.LastSeen = seen.Max();
-            if (resets.Count > 0) g.Details.Add(resets.Count + " driver reset(s) (the screen goes black and comes back), the last on " + EventAnalyzer.When(resets.Max(e => e.Time), null, to));
+            if (resets.Count > 0) g.Details.Add(resets.Count + " driver reset(s) (the screen goes black and comes back), the last at " + EventAnalyzer.When(resets.Max(e => e.Time), null, to));
             if (nv.Count > 0) g.Details.Add(nv.Count + " error(s) from the graphics driver, the last on " + EventAnalyzer.When(nv.Max(e => e.Time), null, to));
             if (live.Count > 0) g.Details.Add(live.Count + " graphics hang report(s) Windows saved");
             foreach (var grp in xids.GroupBy(x => x).OrderByDescending(x => x.Count()))
